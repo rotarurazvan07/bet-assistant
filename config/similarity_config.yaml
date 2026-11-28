@@ -192,6 +192,7 @@ synonyms:
   "leicester": "leicester city"
   "bournemouth": "afc bournemouth"
   "wolverhampton": "wolverhampton wanderers"
+  "bolton": "bolton wanderers"
 
   # ── Spanish clubs ──────────────────────────────────────────────────────────
   "barca": "barcelona"
@@ -213,6 +214,11 @@ synonyms:
   "rb leipzig": "rasenballsport leipzig"
   "rbl": "rasenballsport leipzig"
   "hertha": "hertha berlin"
+  "koln": "1 fc koln"
+  "fc koln": "1 fc koln"
+  "cologne": "1 fc koln"
+  "effzeh": "1 fc koln"
+  "elversberg": "sv elversberg"
 
   # ── Italian clubs ──────────────────────────────────────────────────────────
   "inter": "inter milan"
@@ -238,6 +244,8 @@ synonyms:
   "nantes": "fc nantes"
   "rennes": "stade rennais"
   "strasbourg": "rc strasbourg"
+  "estac": "troyes"
+  "estac troyes": "troyes"
 
   # ── Portuguese clubs ───────────────────────────────────────────────────────
   "sporting cp": "sporting lisbon"
@@ -280,6 +288,10 @@ synonyms:
   "oud heverlee": "leuven"
   "oh leuven": "leuven"
   "waasland beveren": "sk beveren"
+  "usg": "union saint gilloise"
+  "rusg": "union saint gilloise"
+  "essevee": "zulte waregem"
+  "waregem": "zulte waregem"
 
   # ── Scottish clubs ────────────────────────────────────────────────────────
   "celtic": "celtic glasgow"
