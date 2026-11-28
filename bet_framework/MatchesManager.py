@@ -41,10 +41,11 @@ class OddsValidationIssue(NamedTuple):
     odds_values: dict[str, float]
 
 
-# Implied-probability thresholds (percent). A healthy complete market group
-# should sum to roughly 100-120% after converting decimal odds to probabilities.
-ODDS_VALID_LOW = 100.0
-ODDS_VALID_HIGH = 120.0
+# Implied-probability thresholds (percent). A healthy complete market group sums
+# to roughly 90-110% after converting decimal odds to probabilities: bookmaker
+# margin pushes above 100, while averaging bookmaker odds can push below 100.
+ODDS_VALID_LOW = 90.0
+ODDS_VALID_HIGH = 110.0
 _MARKET_GROUP_LABELS = {
     "result": "1X2",
     "btts": "BTTS",
@@ -83,7 +84,7 @@ def _check_market_group(
     Returns (is_valid, implied_prob_pct).
     If any selection is missing, returns (True, 0.0) — incomplete groups are allowed.
     ``implied_divisor`` normalizes overlapping selections before applying the
-    standard 100-120% range (Double Chance uses 2.0).
+    standard 90-110% range (Double Chance uses 2.0).
     """
     values: list[float] = []
     for field, _ in fields:
@@ -155,7 +156,7 @@ class MatchesManager(BufferedStorageManager):
 
             # Schema Migration: Add league column to matches if it doesn't exist
             cursor = self.conn.execute("PRAGMA table_info(matches)")
-            columns = [row[1] for row in cursor.fetchall()]
+            columns = [row[1] for row in cursor.fetchall() if len(row) > 1]
             if "league" not in columns:
                 self.conn.execute("ALTER TABLE matches ADD COLUMN league TEXT")
 
@@ -280,7 +281,7 @@ class MatchesManager(BufferedStorageManager):
             return idx
 
         except Exception as exc:
-            logger.error(f"add_match error: {exc}")
+            logger.error(f"add_match error: {exc}", exc_info=True)
             return None
 
     def _insert_new_match(self, match: Match) -> int:
@@ -314,6 +315,9 @@ class MatchesManager(BufferedStorageManager):
 
     def _update_existing_match(self, match: Match, found: dict, idx: int) -> bool:
         """Update an existing match in the buffer. Returns True if changes were made."""
+        if idx not in self._buffer.index:
+            logger.warning(f"Buffer index {idx} not found; skipping update for {match.home_team} vs {match.away_team}")
+            return False
         changed = False
 
         if not _is_empty(match.predictions):
@@ -539,7 +543,8 @@ class MatchesManager(BufferedStorageManager):
             )
             return
         logger.warning("=== ODDS VALIDATION REPORT: %d problematic markets ===", len(issues))
-        for iss in sorted(issues, key=lambda x: abs(x.implied_prob_pct - 107.5), reverse=True):
+        midpoint = (ODDS_VALID_LOW + ODDS_VALID_HIGH) / 2
+        for iss in sorted(issues, key=lambda x: abs(x.implied_prob_pct - midpoint), reverse=True):
             odds_str = "  ".join(f"{k}={v:.2f}" for k, v in iss.odds_values.items())
             logger.warning(
                 "  %s vs %s | %s | implied=%.1f%% | %s",
@@ -556,9 +561,12 @@ class MatchesManager(BufferedStorageManager):
     @staticmethod
     def _extract_history_from_odds(odds_dict: dict | None) -> list[dict]:
         """Extract the history array from an odds dict, or return empty list."""
-        if not odds_dict:
+        if not isinstance(odds_dict, dict):
             return []
-        return odds_dict.get("history", [])
+        history = odds_dict.get("history")
+        if not isinstance(history, list):
+            return []
+        return [h for h in history if isinstance(h, dict)]
 
     @staticmethod
     def _get_current_odds_snapshot(odds_dict: dict | None) -> dict:
