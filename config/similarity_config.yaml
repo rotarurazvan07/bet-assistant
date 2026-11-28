@@ -129,6 +129,16 @@ acronyms:
   "gf ": ""
   " gf": ""
 
+  # ── Nordic character normalization (NFD doesn't decompose ø, å, ä, æ + uppercase) ──
+  "ø": "o"
+  "Ø": "o"
+  "å": "a"
+  "Å": "a"
+  "ä": "a"
+  "Ä": "a"
+  "æ": "ae"
+  "Æ": "ae"
+
   # ── Italian / French ───────────────────────────────────────────────────────
   "ac ": ""
   " ac": ""
@@ -236,6 +246,8 @@ synonyms:
   "braga": "sc braga"
   "vitoria sc": "vitoria guimaraes"
   "guimaraes": "vitoria guimaraes"
+  "victoria g.": "vitoria guimaraes"
+  "estrela": "estrela da amadora"
 
   # ── Dutch clubs ────────────────────────────────────────────────────────────
   "psv": "psv eindhoven"
@@ -245,6 +257,7 @@ synonyms:
   "utrecht": "fc utrecht"
   "jong utrecht": "fc utrecht reserves"
   "jong ajax": "ajax reserves"
+  "nec": "nijmegen"
 
   # ── Belgian clubs ─────────────────────────────────────────────────────────
   "anderlecht": "rsc anderlecht"
@@ -284,12 +297,15 @@ synonyms:
   "kasimpasa": "kasimpasa sk"
   "amed sk": "amedspor"
   "amed sportif": "amedspor"
+  "gaziantep": "gaziantep fk"
 
   # ── Austrian clubs ────────────────────────────────────────────────────────
   "rb salzburg": "red bull salzburg"
   "fc salzburg": "red bull salzburg"
   "salzburg": "red bull salzburg"
   "rapid vienna": "rapid wien"
+  "a. lustenau": "austria lustenau"
+  "wsg tirol": "wsg wattens"
 
   # ── Swiss clubs ───────────────────────────────────────────────────────────
   "young boys": "bsc young boys"
@@ -305,10 +321,14 @@ synonyms:
   # ── Nordic clubs (Finland, Norway, Sweden, Denmark misc) ──────────────────
   "ham-kam": "hamkam"
   "aab": "aalborg"
+  "bodø/glimt": "bodo glimt"
 
   # ── Croatian clubs ────────────────────────────────────────────────────────
   "dinamo zagreb": "gnk dinamo zagreb"
   "hajduk": "hajduk split"
+
+  # ── Eastern European clubs ──────────────────────────────────────────────────────
+  "dynamo k.": "dynamo kyiv"
 
   # ── Greek clubs ───────────────────────────────────────────────────────────
   "olympiakos": "olympiacos"
