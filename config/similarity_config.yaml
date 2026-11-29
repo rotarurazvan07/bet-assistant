@@ -205,6 +205,10 @@ synonyms:
   "betis": "real betis"
   "sociedad": "real sociedad"
   "vallecano": "rayo vallecano"
+  "almería": "almeria"
+  "ud almería": "almeria"
+  "gijón": "sporting gijon"
+  "deportivo la coruña": "deportivo la coruna"
 
   # ── German clubs ───────────────────────────────────────────────────────────
   "bvb": "borussia dortmund"
@@ -287,6 +291,9 @@ synonyms:
   "oud heverlee": "leuven"
   "oh leuven": "leuven"
   "waasland beveren": "sk beveren"
+  "st. liege": "standard liege"
+  "st liege": "standard liege"
+  "st truidense": "sint truiden"
   "usg": "union saint gilloise"
   "rusg": "union saint gilloise"
   "essevee": "zulte waregem"
