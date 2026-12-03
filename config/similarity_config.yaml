@@ -31,6 +31,22 @@ acronyms:
   "real ": ""
   " real": ""
   "deportivo ": ""
+
+  # Spanish character normalization (fallback layer, mirrors Turkish/Polish/Romanian/Nordic blocks)
+  "í": "i"
+  "Í": "I"
+  "ó": "o"
+  "Ó": "O"
+  "ñ": "n"
+  "Ñ": "N"
+  "ú": "u"
+  "Ú": "U"
+  "á": "a"
+  "Á": "A"
+  "é": "e"
+  "É": "E"
+  "ü": "u"
+  "Ü": "U"
   " deportivo": ""
 
   # ── Central & Eastern Europe (Balkans, Czech, Poland, Russia…) ────────────
@@ -205,10 +221,6 @@ synonyms:
   "betis": "real betis"
   "sociedad": "real sociedad"
   "vallecano": "rayo vallecano"
-  "almería": "almeria"
-  "ud almería": "almeria"
-  "gijón": "sporting gijon"
-  "deportivo la coruña": "deportivo la coruna"
 
   # ── German clubs ───────────────────────────────────────────────────────────
   "bvb": "borussia dortmund"
