@@ -31,6 +31,22 @@ acronyms:
   "real ": ""
   " real": ""
   "deportivo ": ""
+
+  # Spanish character normalization (fallback layer, mirrors Turkish/Polish/Romanian/Nordic blocks)
+  "í": "i"
+  "Í": "I"
+  "ó": "o"
+  "Ó": "O"
+  "ñ": "n"
+  "Ñ": "N"
+  "ú": "u"
+  "Ú": "U"
+  "á": "a"
+  "Á": "A"
+  "é": "e"
+  "É": "E"
+  "ü": "u"
+  "Ü": "U"
   " deportivo": ""
 
   # ── Central & Eastern Europe (Balkans, Czech, Poland, Russia…) ────────────
@@ -192,6 +208,8 @@ synonyms:
   "leicester": "leicester city"
   "bournemouth": "afc bournemouth"
   "wolverhampton": "wolverhampton wanderers"
+  "bolton": "bolton wanderers"
+  "bishop's stortford": "bishops stortford"
 
   # ── Spanish clubs ──────────────────────────────────────────────────────────
   "barca": "barcelona"
@@ -213,6 +231,11 @@ synonyms:
   "rb leipzig": "rasenballsport leipzig"
   "rbl": "rasenballsport leipzig"
   "hertha": "hertha berlin"
+  "hamburger": "hamburger sv"
+  "koln": "fc koln"
+  "cologne": "fc koln"
+  "effzeh": "fc koln"
+  "elversberg": "sv elversberg"
 
   # ── Italian clubs ──────────────────────────────────────────────────────────
   "inter": "inter milan"
@@ -238,6 +261,8 @@ synonyms:
   "nantes": "fc nantes"
   "rennes": "stade rennais"
   "strasbourg": "rc strasbourg"
+  "estac": "troyes"
+  "estac troyes": "troyes"
 
   # ── Portuguese clubs ───────────────────────────────────────────────────────
   "sporting cp": "sporting lisbon"
@@ -280,6 +305,13 @@ synonyms:
   "oud heverlee": "leuven"
   "oh leuven": "leuven"
   "waasland beveren": "sk beveren"
+  "st. liege": "standard liege"
+  "st liege": "standard liege"
+  "st truidense": "sint truiden"
+  "usg": "union saint gilloise"
+  "rusg": "union saint gilloise"
+  "essevee": "zulte waregem"
+  "waregem": "zulte waregem"
 
   # ── Scottish clubs ────────────────────────────────────────────────────────
   "celtic": "celtic glasgow"
