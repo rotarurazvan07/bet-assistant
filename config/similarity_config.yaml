@@ -223,6 +223,7 @@ synonyms:
   "betis": "real betis"
   "sociedad": "real sociedad"
   "vallecano": "rayo vallecano"
+  "inter club d'escaldes": "inter club descaldes"
 
   # ── German clubs ───────────────────────────────────────────────────────────
   "bvb": "borussia dortmund"
@@ -238,6 +239,8 @@ synonyms:
   "cologne": "fc koln"
   "effzeh": "fc koln"
   "elversberg": "sv elversberg"
+  "borussia d.": "borussia dortmund"
+  "schalke": "schalke 04"
 
   # ── Italian clubs ──────────────────────────────────────────────────────────
   "inter": "inter milan"
