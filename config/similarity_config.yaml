@@ -191,7 +191,6 @@ synonyms:
   "spurs": "tottenham hotspur"
   "tottenham": "tottenham hotspur"
   "qpr": "queens park rangers"
-  "queen's university": "queens university"
   "wolves": "wolverhampton wanderers"
   "manchester utd": "manchester united"
   "newcastle utd": "newcastle united"
@@ -210,7 +209,6 @@ synonyms:
   "bournemouth": "afc bournemouth"
   "wolverhampton": "wolverhampton wanderers"
   "bolton": "bolton wanderers"
-  "bishop's stortford": "bishops stortford"
 
   # ── Spanish clubs ──────────────────────────────────────────────────────────
   "barca": "barcelona"
@@ -223,7 +221,6 @@ synonyms:
   "betis": "real betis"
   "sociedad": "real sociedad"
   "vallecano": "rayo vallecano"
-  "inter club d'escaldes": "inter club descaldes"
 
   # ── German clubs ───────────────────────────────────────────────────────────
   "bvb": "borussia dortmund"
@@ -386,7 +383,6 @@ synonyms:
   "revolution": "new england revolution"
 
   # ── South American clubs ───────────────────────────────────────────────────
-  "o'higgins": "ohiggins"
   "guadalajara chivas": "chivas guadalajara"
   "a. italiano": "audax italiano"
 
