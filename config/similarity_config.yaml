@@ -312,6 +312,8 @@ synonyms:
   "st truidense": "sint truiden"
   "usg": "union saint gilloise"
   "rusg": "union saint gilloise"
+  "union st. gilloise": "union saint gilloise"
+  "union st.gilloise": "union saint gilloise"
   "essevee": "zulte waregem"
   "waregem": "zulte waregem"
 
@@ -363,6 +365,13 @@ synonyms:
   # ── Croatian clubs ────────────────────────────────────────────────────────
   "dinamo zagreb": "gnk dinamo zagreb"
   "hajduk": "hajduk split"
+
+  # ── Georgian clubs ────────────────────────────────────────────────────────
+  "saburtalo": "iberia"
+  "iberia 1999": "iberia"
+
+  # ── Serbian clubs ─────────────────────────────────────────────────────────
+  "crvena zvezda": "red star belgrade"
 
   # ── Eastern European clubs ──────────────────────────────────────────────────────
   "dynamo k.": "dynamo kyiv"
