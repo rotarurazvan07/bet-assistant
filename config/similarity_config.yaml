@@ -335,6 +335,7 @@ synonyms:
   "trabzonspor": "trabzonspor sk"
   "basaksehir": "istanbul basaksehir"
   "kasimpasa": "kasimpasa sk"
+  "erzurum bb": "erzurumspor"
   "goztepespor": "goztepe"
   "amed sk": "amedspor"
   "amed sportif": "amedspor"
@@ -392,6 +393,9 @@ synonyms:
   "dynamo h.": "houston dynamo"
   "sj earthquakes": "san jose earthquakes"
   "revolution": "new england revolution"
+
+  # ── Japanese clubs ─────────────────────────────────────────────────────────
+  "machida": "machida zelvia"
 
   # ── South American clubs ───────────────────────────────────────────────────
   "guadalajara chivas": "chivas guadalajara"
