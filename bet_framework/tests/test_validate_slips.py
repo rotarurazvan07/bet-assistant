@@ -120,9 +120,7 @@ def test_parse_betexplorer_live_odds_for_selected_pick() -> None:
         '<div class="oddsComparisonAll__average_text" data-odd="1.95">under</div>'
         "</div>"
     )
-    assert (
-        _parse_betexplorer_live_odds(over_under_odds, MarketKey.UNDER_25, MarketType.OVER_UNDER_25) == 1.95
-    )
+    assert _parse_betexplorer_live_odds(over_under_odds, MarketKey.UNDER_25, MarketType.OVER_UNDER_25) == 1.95
 
 
 # ── Tests for validate_slips ───────────────────────────────────────────────

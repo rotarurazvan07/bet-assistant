@@ -1225,9 +1225,7 @@ class BetAssistant(BaseStorageManager):
                 if base_info.status == MatchStatus.LIVE and (
                     hostname == "betexplorer.com" or hostname.endswith(".betexplorer.com")
                 ):
-                    picks = list(
-                        dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url])
-                    )
+                    picks = list(dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url]))
                     try:
                         live_odds = _fetch_betexplorer_live_odds(url, picks)
                     except Exception as exc:
