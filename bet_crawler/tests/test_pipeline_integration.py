@@ -19,8 +19,8 @@ from bet_crawler.crawl_core.prepare_scrape import prepare_scrape
 from bet_crawler.crawl_core.scrape import scrape
 from bet_crawler.crawl_core.validate_slips import validate_slips
 from bet_framework.BetAssistant import BetAssistant
-from bet_framework.core.Slip import CandidateLeg
 from bet_framework.core.live_data import LiveMatchData
+from bet_framework.core.Slip import CandidateLeg
 from bet_framework.markets.enums import MarketKey, MarketType
 
 from .conftest import (

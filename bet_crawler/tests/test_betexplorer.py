@@ -116,9 +116,7 @@ def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> N
         (MarketKey.UNDER_25, MarketType.OVER_UNDER_25): 1.95,
     }
     request, timeout = requests[0]
-    assert request.full_url == (
-        "https://www.betexplorer.com/gres/ajax/live-results.php?GETeventId=Uk44Jhpn"
-    )
+    assert request.full_url == ("https://www.betexplorer.com/gres/ajax/live-results.php?GETeventId=Uk44Jhpn")
     assert timeout == 1.5
 
 
@@ -268,10 +266,7 @@ class TestProcessUrlBatch:
             "dc": "match_dc.html",
             "ou": "match_ou.html",
         }
-        market_html = {
-            market: load_fixture("betexplorer", filename)
-            for market, filename in market_files.items()
-        }
+        market_html = {market: load_fixture("betexplorer", filename) for market, filename in market_files.items()}
         if fragments:
             market_html.update(fragments)
         requests = []
@@ -281,9 +276,7 @@ class TestProcessUrlBatch:
             requests.append((request, timeout))
             if market in failures:
                 raise TimeoutError(f"{market} endpoint timed out")
-            return _FakeResponse(
-                json.dumps({"odds": market_html[market]}).encode("utf-8")
-            )
+            return _FakeResponse(json.dumps({"odds": market_html[market]}).encode("utf-8"))
 
         monkeypatch.setattr(be, "urlopen", fake_urlopen)
         return requests
@@ -303,12 +296,8 @@ class TestProcessUrlBatch:
             f"https://www.betexplorer.com/match-odds/event1/0/{market}/bestOdds/?lang=en"
             for market in ("1x2", "bts", "dc", "ou")
         }
-        assert all(
-            timeout == be._ODDS_REQUEST_TIMEOUT_SECONDS for _, timeout in requests
-        )
-        assert all(
-            request.get_header("Referer") == self.match_url for request, _ in requests
-        )
+        assert all(timeout == be._ODDS_REQUEST_TIMEOUT_SECONDS for _, timeout in requests)
+        assert all(request.get_header("Referer") == self.match_url for request, _ in requests)
         m = collector.first
         assert m.home_team == "Arsenal"
         assert m.away_team == "Chelsea"

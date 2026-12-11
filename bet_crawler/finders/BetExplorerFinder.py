@@ -16,8 +16,8 @@ from bs4 import BeautifulSoup
 from scrape_kit import fetch
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
-from bet_framework.core.Match import Match, Odds
 from bet_framework.core.live_data import LiveMatchData
+from bet_framework.core.Match import Match, Odds
 from bet_framework.markets.enums import MarketKey, MarketType
 
 from ._parallel import balanced_chunks
@@ -567,10 +567,7 @@ class BetExplorerFinder(BaseMatchFinder):
 
     def _extract_match_metadata(self, soup) -> tuple[str, str, datetime, str]:
         """Read teams, event ID, and scheduled date from the static match page."""
-        teams = [
-            node.get_text(strip=True)
-            for node in soup.select(".list-details__item__title")
-        ]
+        teams = [node.get_text(strip=True) for node in soup.select(".list-details__item__title")]
         if len(teams) < 2 or not teams[0] or not teams[1]:
             raise ValueError("match page is missing home or away team")
 
@@ -603,18 +600,14 @@ class BetExplorerFinder(BaseMatchFinder):
                 if not isinstance(event, Mapping):
                     continue
                 event_type = event.get("@type", [])
-                event_types = (
-                    event_type if isinstance(event_type, list) else [event_type]
-                )
+                event_types = event_type if isinstance(event_type, list) else [event_type]
                 if "SportsEvent" not in event_types:
                     continue
                 start_date = event.get("startDate")
                 if not isinstance(start_date, str):
                     continue
                 try:
-                    match_day = datetime.fromisoformat(
-                        start_date.replace("Z", "+00:00")
-                    ).date()
+                    match_day = datetime.fromisoformat(start_date.replace("Z", "+00:00")).date()
                 except ValueError:
                     continue
                 return (
@@ -715,9 +708,7 @@ class BetExplorerFinder(BaseMatchFinder):
         for url in urls:
             try:
                 soup = BeautifulSoup(fetch(url), "html.parser")
-                home_team, away_team, match_date, event_id = (
-                    self._extract_match_metadata(soup)
-                )
+                home_team, away_team, match_date, event_id = self._extract_match_metadata(soup)
             except Exception as exc:
                 exception_event(
                     logger,
@@ -730,14 +721,9 @@ class BetExplorerFinder(BaseMatchFinder):
                 continue
 
             odds_by_market = {}
-            with ThreadPoolExecutor(
-                max_workers=len(_ODDS_MARKETS), thread_name_prefix="betexp-odds"
-            ) as executor:
+            with ThreadPoolExecutor(max_workers=len(_ODDS_MARKETS), thread_name_prefix="betexp-odds") as executor:
                 futures = {
-                    market: executor.submit(
-                        self._fetch_market_fragment, event_id, url, market
-                    )
-                    for market in _ODDS_MARKETS
+                    market: executor.submit(self._fetch_market_fragment, event_id, url, market) for market in _ODDS_MARKETS
                 }
                 for market, future in futures.items():
                     try:

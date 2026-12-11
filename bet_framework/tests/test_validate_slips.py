@@ -6,9 +6,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from bet_framework.BetAssistant import BetAssistant
-from bet_framework.core.Slip import CandidateLeg
 from bet_framework.core.live_data import LiveMatchData
+from bet_framework.core.Slip import CandidateLeg
 from bet_framework.markets.enums import MarketKey, MarketType, Outcome
+
 
 @pytest.fixture
 def ba(tmp_path):
