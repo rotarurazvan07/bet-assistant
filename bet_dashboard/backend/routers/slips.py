@@ -368,7 +368,7 @@ def delete_slip(request: Request, slip_id: int):
 
 @router.post("/validate")
 def validate_slips(request: Request, body: dict[str, str] | None = Body(default=None)):
-    """Validate pending slips; return checked/settled/live counts."""
+    """Validate pending slips and return live scores with selected live odds."""
     job_id = body.get("job_id") if body else None
     if job_id is not None and not job_id.strip():
         raise HTTPException(status_code=422, detail="job_id must not be empty")
@@ -382,6 +382,7 @@ def validate_slips(request: Request, body: dict[str, str] | None = Body(default=
             "match_name": item.match_name,
             "score": item.score,
             "minute": item.minute,
+            "live_odds": item.live_odds,
         }
         for item in result.live
     ]

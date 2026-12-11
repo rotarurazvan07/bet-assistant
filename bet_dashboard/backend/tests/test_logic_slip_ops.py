@@ -369,7 +369,7 @@ class TestAppLogicSlipOperations:
             settled=[],
             errors=0,
             cancelled=False,
-            live=[LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23")],
+            live=[LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23", live_odds=2.4)],
         )
 
         def fake_validate(**kwargs):
@@ -380,7 +380,7 @@ class TestAppLogicSlipOperations:
         assert result is report
         payload = next(item for item in broadcast_capture if item["event"] == "slips_updated")
         assert payload["event"] == "slips_updated"
-        assert payload["live_data"] == {"M 1": {"score": "1:0", "minute": "23"}}
+        assert payload["live_data"] == {"M 1": {"score": "1:0", "minute": "23", "live_odds": 2.4}}
         assert broadcast_capture[-1] == {
             "event": "validation_completed",
             "job_id": broadcast_capture[-1]["job_id"],

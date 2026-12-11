@@ -111,7 +111,7 @@ export interface paths {
   "/api/slips/validate": {
     /**
      * Validate Slips
-     * @description Validate pending slips; return checked/settled/live counts.
+     * @description Validate pending slips and return live scores with selected live odds.
      */
     post: operations["validate_slips_api_slips_validate_post"];
   };

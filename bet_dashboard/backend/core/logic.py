@@ -958,7 +958,7 @@ class AppLogic:
             "checked":  int,
             "settled":  int,
             "errors":   int,
-            "live":     [{"leg_id", "match_name", "score", "minute"}, ...]
+            "live":     [{"leg_id", "match_name", "score", "minute", "live_odds"}, ...]
         }
         """
         result = self._assistant.validate_slips(
@@ -1222,6 +1222,7 @@ class AppLogic:
                 item.match_name: {
                     "score": item.score,
                     "minute": item.minute,
+                    "live_odds": item.live_odds,
                 }
                 for item in result.live
             }

@@ -26,7 +26,7 @@ class TestSoccerVistaPerLeague:
         finder, _ = _finder(SoccerVistaFinder_per_league, top_leagues_only=True)
         assert finder.get_matches_urls() == list(sv_pl.TOP_LEAGUES.keys())
 
-    def test_league_page_parses_rows_with_result_url(self) -> None:
+    def test_league_page_parses_rows_without_result_url(self) -> None:
         finder, collector = _finder(SoccerVistaFinder_per_league)
         url = next(iter(sv_pl.TOP_LEAGUES))
         finder._parse_page(url, load_fixture("soccervista", "league.html"))
@@ -36,7 +36,7 @@ class TestSoccerVistaPerLeague:
         assert m.away_team == "Chelsea"
         assert m.predictions[0].source == NAME_PL
         assert m.predictions[0].home == 2
-        assert m.result_url == "https://www.soccervista.com/match/arsenal-chelsea/"
+        assert m.result_url is None
         assert m.league is not None
 
     def test_ongoing_match_row_skipped(self) -> None:
@@ -73,7 +73,7 @@ class TestSoccerVistaPerMatch:
         assert m.odds.away == 3.75
         assert m.odds.over_25 == 1.70
         assert m.odds.btts_yes == 1.85
-        assert m.result_url == url
+        assert m.result_url is None
 
     def test_missing_prediction_raises_no_match(self) -> None:
         html = load_fixture("soccervista", "match.html").replace("correctScorePrediction", "nothingHere")

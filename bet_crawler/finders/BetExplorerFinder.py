@@ -740,6 +740,7 @@ class BetExplorerFinder(BaseMatchFinder):
                         datetime=match_date,
                         predictions=None,
                         odds=odds,
+                        result_url=url,
                     )
                     with self._add_match_lock:
                         self.add_match(match)

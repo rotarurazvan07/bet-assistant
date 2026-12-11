@@ -176,7 +176,6 @@ class SoccerVistaFinder_per_league(BaseMatchFinder):
                             predictions=scores,
                             odds=None,
                             league=league,
-                            result_url=SOCCERVISTA_URL + match_tr.find("a").get("href").replace("/fr/", "/"),
                         )
                     )
 

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime
 from threading import Event, Thread
 from unittest.mock import patch
@@ -5,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from bet_framework.BetAssistant import BetAssistant, _parse_match_result_html
+from bet_framework.BetAssistant import BetAssistant, _parse_betexplorer_live_odds, _parse_match_result_html
 from bet_framework.core.Slip import CandidateLeg
 from bet_framework.markets.enums import MarketKey, MarketType, MatchStatus, Outcome
 
@@ -59,6 +60,71 @@ def test_parse_live() -> None:
     assert res.score == "2:1"
 
 
+@pytest.mark.parametrize(
+    ("html", "status", "score", "minute"),
+    [
+        (
+            '<p id="js-score" title="0:2">0:2</p><h2 id="js-eventstage">Half-time</h2>',
+            MatchStatus.LIVE,
+            "0:2",
+            "HT",
+        ),
+        (
+            '<p id="js-score" title="0:2, 0:1">0:3</p><h2 id="js-eventstage">34<span>\'</span></h2>',
+            MatchStatus.LIVE,
+            "0:3",
+            "34'",
+        ),
+        (
+            '<p id="js-score"><span>:</span></p>',
+            MatchStatus.PENDING,
+            "",
+            "",
+        ),
+        (
+            '<div id="js-partial">(0:0, 1:0)</div>',
+            MatchStatus.FT,
+            "1:0",
+            "",
+        ),
+    ],
+)
+def test_parse_betexplorer_match_states(html: str, status: MatchStatus, score: str, minute: str) -> None:
+    result = _parse_match_result_html(f"<html><body>{html}</body></html>", "https://www.betexplorer.com/match/1/")
+    assert result.status == status
+    assert result.score == score
+    assert result.minute == minute
+
+
+def test_parse_betexplorer_live_odds_for_selected_pick() -> None:
+    result_odds = '<div class="oddsComparisonAll__average_text">2.25</div><div class="oddsComparisonAll__average_text">3.10</div><div class="oddsComparisonAll__average_text">3.60</div>'
+    assert _parse_betexplorer_live_odds(result_odds, MarketKey.AWAY, MarketType.RESULT) == 3.6
+
+    live_btts_odds = """
+        <div id="odds-content-btts">
+            <div class="oddsComparison__liveOdds_row">
+                <div class="oddsComparison__liveOdds_odd">2.30</div>
+                <div class="oddsComparison__liveOdds_odd">1.56</div>
+            </div>
+            <div class="oddsComparison__liveOdds_row">
+                <div class="oddsComparison__liveOdds_odd">2.38</div>
+                <div class="oddsComparison__liveOdds_odd">1.49</div>
+            </div>
+        </div>
+    """
+    assert _parse_betexplorer_live_odds(live_btts_odds, MarketKey.BTTS_YES, MarketType.BTTS) == 2.34
+
+    over_under_odds = (
+        '<div data-all-handicap="2.50">'
+        '<div class="oddsComparisonAll__average_text" data-odd="1.85">over</div>'
+        '<div class="oddsComparisonAll__average_text" data-odd="1.95">under</div>'
+        "</div>"
+    )
+    assert (
+        _parse_betexplorer_live_odds(over_under_odds, MarketKey.UNDER_25, MarketType.OVER_UNDER_25) == 1.95
+    )
+
+
 # ── Tests for validate_slips ───────────────────────────────────────────────
 
 
@@ -100,6 +166,73 @@ def test_validate_slips_integration(ba) -> None:
         # Verify DB updated
         rows = ba.fetch_rows("SELECT status FROM legs")
         assert rows[0]["status"] == Outcome.WON
+
+
+def test_validate_slips_returns_betexplorer_live_odds(ba) -> None:
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=MarketKey.BTTS_YES,
+        market_type=MarketType.BTTS,
+        odds=1.5,
+        result_url="https://www.betexplorer.com/match/1/",
+        consensus=80.0,
+        sources=3,
+    )
+    ba.save_slip("test", [leg])
+    live_html = '<p id="js-score" title="1:0">1:0</p><h2 id="js-eventstage">34<span>\'</span></h2>'
+
+    class FakeLiveOddsSession:
+        def __init__(self) -> None:
+            self.page = self
+            self.clicks = []
+
+        def fetch(self, url: str, **kwargs) -> None:
+            return None
+
+        def wait_for_selector(self, selector: str, **kwargs) -> None:
+            return None
+
+        def wait_for_function(self, expression: str, **kwargs) -> None:
+            return None
+
+        def click(self, selector: str, **kwargs) -> bool:
+            self.clicks.append(selector)
+            return True
+
+        def content(self) -> str:
+            if any('data-live-bet-type="btts"' in selector for selector in self.clicks):
+                return (
+                    '<div id="odds-content-btts">'
+                    '<div class="oddsComparison__liveOdds_row">'
+                    '<div class="oddsComparison__liveOdds_odd">2.30</div>'
+                    '<div class="oddsComparison__liveOdds_odd">1.56</div>'
+                    "</div>"
+                    '<div class="oddsComparison__liveOdds_row">'
+                    '<div class="oddsComparison__liveOdds_odd">2.40</div>'
+                    '<div class="oddsComparison__liveOdds_odd">1.50</div>'
+                    "</div></div>"
+                )
+            return ""
+
+    fake_session = FakeLiveOddsSession()
+
+    @contextmanager
+    def fake_browser(**kwargs):
+        yield fake_session
+
+    with (
+        patch("bet_framework.BetAssistant.fetch", return_value=live_html),
+        patch("bet_framework.BetAssistant.is_blocked", return_value=False),
+        patch("bet_framework.BetAssistant.browser", side_effect=fake_browser),
+    ):
+        report = ba.validate_slips()
+
+    assert len(report.live) == 1
+    assert report.live[0].score == "1:0"
+    assert report.live[0].minute == "34'"
+    assert report.live[0].live_odds == 2.35
+    assert any('data-live-bet-type="btts"' in selector for selector in fake_session.clicks)
 
 
 def test_validate_slips_skips_processed(ba) -> None:

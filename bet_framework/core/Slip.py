@@ -100,6 +100,7 @@ class LegOutcomeInfo:
     score: str
     minute: str = ""
     outcome: Outcome | str = ""
+    live_odds: float | None = None
 
 
 @dataclass

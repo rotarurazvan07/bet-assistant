@@ -129,7 +129,6 @@ class SoccerVistaFinder_per_match(BaseMatchFinder):
                     datetime=match_datetime,
                     predictions=scores,
                     odds=odds,
-                    result_url=url,
                 )
             )
 

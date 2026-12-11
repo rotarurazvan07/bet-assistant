@@ -152,6 +152,7 @@ class TestProcessUrlBatch:
         assert m.home_team == "Arsenal"
         assert m.away_team == "Chelsea"
         assert m.datetime.year == 2035
+        assert m.result_url == "https://www.betexplorer.com/match/in-window-1/"
         odds = m.odds
         assert odds.home == 2.10
         assert odds.draw == 3.40

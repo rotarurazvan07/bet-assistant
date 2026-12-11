@@ -46,11 +46,12 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 from threading import Event, Lock
 from typing import Any
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 from bs4 import BeautifulSoup
-from scrape_kit import BaseStorageManager, get_logger
+from scrape_kit import BaseStorageManager, browser, get_logger
 from scrape_kit.fetcher import fetch, is_blocked
 
 from bet_framework.core.consensus import calc_consensus
@@ -97,6 +98,9 @@ def _parse_match_result_html(html: str, url: str) -> MatchResultInfo:
     result = MatchResultInfo(status=MatchStatus.PENDING)
     soup = BeautifulSoup(html, "html.parser")
 
+    if soup.find(id="js-score") or soup.find(id="js-eventstage") or soup.find(id="js-partial"):
+        return _parse_betexplorer_result(soup)
+
     status_text = _extract_status_text(soup)
     is_finished, is_live, minute = _determine_match_status(status_text, soup)
 
@@ -115,6 +119,171 @@ def _parse_match_result_html(html: str, url: str) -> MatchResultInfo:
         result.minute = minute
 
     return result
+
+
+def _parse_betexplorer_result(soup: BeautifulSoup) -> MatchResultInfo:
+    """Parse BetExplorer's score, event-stage, and finished partial-score nodes."""
+    result = MatchResultInfo(status=MatchStatus.PENDING)
+    score_node = soup.find(id="js-score")
+    score_text = ""
+    if score_node:
+        score_text = score_node.get_text(strip=True) or score_node.get("title", "")
+
+    score_rx = re.compile(r"(\d{1,2})\s*:\s*(\d{1,2})")
+    partial_node = soup.find(id="js-partial")
+    if partial_node:
+        partial_scores = score_rx.findall(partial_node.get_text(" ", strip=True))
+        if partial_scores:
+            home, away = partial_scores[-1]
+            result.status = MatchStatus.FT
+            result.score = f"{home}:{away}"
+            return result
+
+    score_match = score_rx.search(score_text)
+    score = f"{score_match.group(1)}:{score_match.group(2)}" if score_match else ""
+    stage_node = soup.find(id="js-eventstage")
+    stage = stage_node.get_text("", strip=True) if stage_node else ""
+    normalized_stage = stage.casefold()
+
+    if normalized_stage in {"finished", "full-time", "full time", "ft"}:
+        if score:
+            result.status = MatchStatus.FT
+            result.score = score
+        return result
+
+    if normalized_stage == "half-time":
+        if score:
+            result.status = MatchStatus.LIVE
+            result.score = score
+            result.minute = "HT"
+        return result
+
+    minute_match = re.fullmatch(r"(\d+)\s*['’′]?", stage)
+    if minute_match and score:
+        result.status = MatchStatus.LIVE
+        result.score = score
+        result.minute = f"{minute_match.group(1)}'"
+    return result
+
+
+def _parse_betexplorer_live_odds(html: str, market: MarketKey, market_type: MarketType) -> float | None:
+    """Return the average bookmaker price for the selected pick in the live odds table."""
+    soup = BeautifulSoup(html, "html.parser")
+    decimal_rx = re.compile(r"^\d+(?:\.\d+)?$")
+    market_tables = {
+        MarketType.RESULT: ("1x2", {MarketKey.HOME: 0, MarketKey.DRAW: 1, MarketKey.AWAY: 2}),
+        MarketType.BTTS: ("btts", {MarketKey.BTTS_YES: 0, MarketKey.BTTS_NO: 1}),
+        MarketType.DOUBLE_CHANCE: ("dc", {MarketKey.DC_1X: 0, MarketKey.DC_12: 1, MarketKey.DC_X2: 2}),
+        MarketType.OVER_UNDER_05: ("ou", {MarketKey.OVER_05: 0, MarketKey.UNDER_05: 1}),
+        MarketType.OVER_UNDER_15: ("ou", {MarketKey.OVER_15: 0, MarketKey.UNDER_15: 1}),
+        MarketType.OVER_UNDER_25: ("ou", {MarketKey.OVER_25: 0, MarketKey.UNDER_25: 1}),
+        MarketType.OVER_UNDER_35: ("ou", {MarketKey.OVER_35: 0, MarketKey.UNDER_35: 1}),
+        MarketType.OVER_UNDER_45: ("ou", {MarketKey.OVER_45: 0, MarketKey.UNDER_45: 1}),
+    }
+    table = market_tables.get(market_type)
+    if table is None:
+        return None
+    table_key, indices = table
+    index = indices.get(market)
+    if index is None:
+        return None
+    rows = soup.select(f"#odds-content-{table_key} .oddsComparison__liveOdds_row")
+    if rows:
+        prices = []
+        for row in rows:
+            values = [
+                node.get_text(strip=True)
+                for node in row.select(".oddsComparison__liveOdds_odd")
+                if decimal_rx.fullmatch(node.get_text(strip=True))
+            ]
+            if len(values) > index:
+                prices.append(float(values[index]))
+        return round(sum(prices) / len(prices), 2) if prices else None
+
+    # Keep support for pre-match table markup in parser callers and fixtures.
+    if table_key != "ou":
+        values = [
+            node.get_text(strip=True)
+            for node in soup.select(".oddsComparisonAll__average_text")
+            if decimal_rx.fullmatch(node.get_text(strip=True))
+        ]
+        index = indices.get(market)
+        return float(values[index]) if index is not None and len(values) > index else None
+
+    handicap = {
+        MarketType.OVER_UNDER_05: "0.50",
+        MarketType.OVER_UNDER_15: "1.50",
+        MarketType.OVER_UNDER_25: "2.50",
+        MarketType.OVER_UNDER_35: "3.50",
+        MarketType.OVER_UNDER_45: "4.50",
+    }[market_type]
+    row = soup.select_one(f'[data-all-handicap="{handicap}"]')
+    if not row:
+        return None
+    values = [
+        node.get("data-odd", "")
+        for node in row.select(".oddsComparisonAll__average_text[data-odd]")
+        if decimal_rx.fullmatch(node.get("data-odd", ""))
+    ]
+    return float(values[index]) if index is not None and len(values) > index else None
+
+
+def _fetch_betexplorer_live_odds(
+    url: str, picks: list[tuple[MarketKey, MarketType]]
+) -> dict[tuple[MarketKey, MarketType], float]:
+    """Open BetExplorer's live-odds view and read odds for each unique pick."""
+    timeout_ms = 60_000
+    requested = dict.fromkeys((MarketKey(market), MarketType(market_type)) for market, market_type in picks)
+    odds: dict[tuple[MarketKey, MarketType], float] = {}
+    market_tabs = {
+        MarketType.RESULT: "1x2",
+        MarketType.BTTS: "btts",
+        MarketType.DOUBLE_CHANCE: "dc",
+        MarketType.OVER_UNDER_05: "ou",
+        MarketType.OVER_UNDER_15: "ou",
+        MarketType.OVER_UNDER_25: "ou",
+        MarketType.OVER_UNDER_35: "ou",
+        MarketType.OVER_UNDER_45: "ou",
+    }
+
+    with browser(solve_cloudflare=True, interactive=True, headless=True) as session:
+        session.fetch(url, wait_until="domcontentloaded", timeout=timeout_ms)
+        session.page.wait_for_selector("#live-odds-tab", timeout=timeout_ms)
+        if not session.click("#live-odds-tab", hard_cap_ms=timeout_ms):
+            raise RuntimeError(f"Could not open BetExplorer live odds for {url}")
+
+        by_market_type: dict[MarketType, list[MarketKey]] = {}
+        for market, market_type in requested:
+            by_market_type.setdefault(market_type, []).append(market)
+
+        for market_type, markets in by_market_type.items():
+            market_key = market_tabs.get(market_type)
+            if market_key is None:
+                raise ValueError(f"Unsupported BetExplorer market type: {market_type}")
+            selector = f'#bettype_menu_live li[data-live-bet-type="{market_key}"]'
+            session.page.wait_for_selector(selector, timeout=timeout_ms)
+            if not session.click(selector, hard_cap_ms=timeout_ms):
+                raise RuntimeError(f"Could not open BetExplorer {market_type} odds for {url}")
+            session.page.wait_for_function(
+                "() => {"
+                f"const tab = document.querySelector('#bettype_menu_live li[data-live-bet-type=\"{market_key}\"]');"
+                "return tab?.classList.contains('oddsComparison__liveOdds_activeLi');"
+                "}",
+                timeout=timeout_ms,
+            )
+            html = session.page.content()
+            for market in markets:
+                value = _parse_betexplorer_live_odds(html, market, market_type)
+                if value is not None:
+                    odds[(market, market_type)] = value
+                else:
+                    logger.warning(
+                        "[BetAssistant] live odds unavailable on %s for %s (%s)",
+                        url,
+                        market,
+                        market_type,
+                    )
+    return odds
 
 
 def _extract_status_text(soup: BeautifulSoup) -> str:
@@ -1051,11 +1220,26 @@ class BetAssistant(BaseStorageManager):
         for url, html in pending_results:
             try:
                 base_info = _parse_match_result_html(html, url)
+                live_odds = {}
+                hostname = urlparse(url).hostname or ""
+                if base_info.status == MatchStatus.LIVE and (
+                    hostname == "betexplorer.com" or hostname.endswith(".betexplorer.com")
+                ):
+                    picks = list(
+                        dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url])
+                    )
+                    try:
+                        live_odds = _fetch_betexplorer_live_odds(url, picks)
+                    except Exception as exc:
+                        errors[0] += 1
+                        logger.warning("[BetAssistant] live odds scrape failure on %s: %s", url, exc)
 
                 for leg_id, market, market_type, match_name in url_to_legs[url]:
                     outcome_info = self.process_leg_result(leg_id, base_info, market, market_type, match_name)
                     if not outcome_info:
                         continue
+                    if base_info.status == MatchStatus.LIVE:
+                        outcome_info.live_odds = live_odds.get((market, market_type))
 
                     if base_info.status == MatchStatus.FT and outcome_info.outcome in (
                         Outcome.WON,
