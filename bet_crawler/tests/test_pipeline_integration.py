@@ -1,8 +1,7 @@
-"""Full pipeline integration tests: prepare → scrape → merge →
-generate → validate, with runner-set isolation and FT/LIVE/PENDING handling.
+"""Full pipeline integration tests with runner-set isolation and provider results.
 
-All HTTP is mocked: stub finders emit matches, and BetAssistant's result-page
-scraper is patched to serve canned FT/LIVE/PENDING HTML per URL. Zero network.
+All HTTP is mocked: stub finders emit matches, and the injected result provider
+serves canned FT/LIVE/PENDING data per URL. Zero network.
 """
 
 import json
@@ -21,6 +20,7 @@ from bet_crawler.crawl_core.scrape import scrape
 from bet_crawler.crawl_core.validate_slips import validate_slips
 from bet_framework.BetAssistant import BetAssistant
 from bet_framework.core.Slip import CandidateLeg
+from bet_framework.core.live_data import LiveMatchData
 from bet_framework.markets.enums import MarketKey, MarketType
 
 from .conftest import (
@@ -28,9 +28,6 @@ from .conftest import (
     StubFactory,
     make_chunk_db,
     make_match,
-    make_result_html_ft,
-    make_result_html_live,
-    make_result_html_pending,
 )
 
 DT = datetime(2030, 1, 1, 20, 0, 0)
@@ -112,13 +109,10 @@ class TestFullPipelineP0:
         assert len(slips[0].legs) == 1
         assert abs(slips[0].total_odds - 1.9) < 1e-9
 
-        # 5. validate with mocked result pages (FT for every URL)
-        def fake_fetch(url, **kwargs) -> str:
-            return make_result_html_ft("3:1")
-
-        with (
-            patch("bet_framework.BetAssistant.fetch", side_effect=fake_fetch),
-            patch("bet_framework.BetAssistant.is_blocked", return_value=False),
+        # 5. validate with provider data (FT for every URL)
+        with patch(
+            "bet_crawler.crawl_core.validate_slips.fetch_betexplorer_live_data",
+            return_value=LiveMatchData(score="3:1", minute=None, live_odds={}),
         ):
             validate_slips(slips_db, "UTC")
         statuses = _leg_statuses(slips_db)
@@ -164,18 +158,15 @@ class TestFullPipelineP0:
         ba.save_slip("mixed", legs)
         ba.close()
 
-        pages = {
-            "https://r.com/ft": make_result_html_ft("2:0"),
-            "https://r.com/live": make_result_html_live("63'", "1:0"),
-            "https://r.com/pend": make_result_html_pending(),
+        results = {
+            "https://r.com/ft": LiveMatchData(score="2:0", minute=None, live_odds={}),
+            "https://r.com/live": LiveMatchData(score="1:0", minute="63'", live_odds={}),
+            "https://r.com/pend": None,
         }
 
-        def fake_fetch(url, **kwargs) -> str:
-            return pages[url]
-
-        with (
-            patch("bet_framework.BetAssistant.fetch", side_effect=fake_fetch),
-            patch("bet_framework.BetAssistant.is_blocked", return_value=False),
+        with patch(
+            "bet_crawler.crawl_core.validate_slips.fetch_betexplorer_live_data",
+            side_effect=lambda url, picks, *, timeout: results[url],
         ):
             validate_slips(slips_db, "UTC")
         statuses = {url: status for status, url in _leg_statuses(slips_db)}
@@ -278,7 +269,5 @@ class TestPipelineResilienceP1:
         assert ba.get_slips() == []
         ba.close()
 
-        with patch("bet_framework.BetAssistant.fetch") as mock_fetch:
-            validate_slips(slips_db, "UTC")
-        mock_fetch.assert_not_called()
+        validate_slips(slips_db, "UTC")
         assert _leg_statuses(slips_db) == []

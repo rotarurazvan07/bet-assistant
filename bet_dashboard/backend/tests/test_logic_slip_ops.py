@@ -19,6 +19,7 @@ from tests.logic_test_helpers import (
     seed_slip,
 )
 
+from bet_crawler.live_data_provider import fetch_betexplorer_live_data
 from bet_framework.core.Slip import BetSlipConfig, LegOutcomeInfo
 
 
@@ -317,6 +318,7 @@ class TestAppLogicSlipOperations:
 
     def test_validate_slips_delegates_and_returns_report(self, app_env) -> None:
         """[P1] validate_slips delegates to BetAssistant and returns its report."""
+        assert app_env.app._assistant._live_data_provider is fetch_betexplorer_live_data
         report = app_env.app.validate_slips()
         assert report.checked == 0  # empty slips DB → nothing to validate
         assert report.live == []

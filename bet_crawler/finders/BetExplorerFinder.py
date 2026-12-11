@@ -1,25 +1,34 @@
 """Match finder for betexplorer.com odds pages."""
 
 import json
+import math
 import re
 import threading
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
-from scrape_kit import browser, fetch
+from scrape_kit import fetch
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 from bet_framework.core.Match import Match, Odds
+from bet_framework.core.live_data import LiveMatchData
+from bet_framework.markets.enums import MarketKey, MarketType
 
 from ._parallel import balanced_chunks
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+from .BaseMatchFinder import BaseMatchFinder
 
 logger = get_logger(__name__)
 
 BETEXPLORER_URL = ""
 BETEXPLORER_NAME = "betexplorer"
+_ODDS_REQUEST_TIMEOUT_SECONDS = 5
+_ODDS_MARKETS = ("1x2", "bts", "dc", "ou")
 
 TOP_LEAGUES = [
     "https://www.betexplorer.com/football/europe/champions-league/",
@@ -289,6 +298,127 @@ ALL_LINKS = [
 ]
 
 
+_LIVE_MARKET_TABLES = {
+    MarketType.RESULT: ("live_odds_1x2", {MarketKey.HOME: "1", MarketKey.DRAW: "x", MarketKey.AWAY: "2"}),
+    MarketType.BTTS: ("live_odds_btts", {MarketKey.BTTS_YES: "yes", MarketKey.BTTS_NO: "no"}),
+    MarketType.DOUBLE_CHANCE: ("live_odds_dc", {MarketKey.DC_1X: "1x", MarketKey.DC_12: "12", MarketKey.DC_X2: "x2"}),
+}
+_LIVE_OVER_UNDER_TABLES = {
+    MarketType.OVER_UNDER_05: ("0.5", {MarketKey.OVER_05: "over", MarketKey.UNDER_05: "under"}),
+    MarketType.OVER_UNDER_15: ("1.5", {MarketKey.OVER_15: "over", MarketKey.UNDER_15: "under"}),
+    MarketType.OVER_UNDER_25: ("2.5", {MarketKey.OVER_25: "over", MarketKey.UNDER_25: "under"}),
+    MarketType.OVER_UNDER_35: ("3.5", {MarketKey.OVER_35: "over", MarketKey.UNDER_35: "under"}),
+    MarketType.OVER_UNDER_45: ("4.5", {MarketKey.OVER_45: "over", MarketKey.UNDER_45: "under"}),
+}
+
+
+def _parse_live_event_odds(
+    event: Mapping[str, Any],
+    market: MarketKey,
+    market_type: MarketType,
+) -> float | None:
+    if market_type in _LIVE_OVER_UNDER_TABLES:
+        line, selections = _LIVE_OVER_UNDER_TABLES[market_type]
+        tables = event.get("live_odds_ou")
+        line_data = tables.get(line) if isinstance(tables, Mapping) else None
+        average = line_data.get("average") if isinstance(line_data, Mapping) else None
+        selection = selections.get(market)
+    else:
+        table = _LIVE_MARKET_TABLES.get(market_type)
+        if table is None:
+            return None
+        table_name, selections = table
+        market_data = event.get(table_name)
+        average = market_data.get("average") if isinstance(market_data, Mapping) else None
+        selection = selections.get(market)
+
+    price = average.get(selection) if selection and isinstance(average, Mapping) else None
+    raw_value = price.get("value") if isinstance(price, Mapping) else None
+    if not isinstance(raw_value, (str, int, float)) or isinstance(raw_value, bool):
+        return None
+    try:
+        odds = float(raw_value)
+    except (OverflowError, ValueError):
+        return None
+    return odds if math.isfinite(odds) and odds > 0 else None
+
+
+def fetch_live_match_data(
+    url: str,
+    picks: Sequence[tuple[MarketKey, MarketType]],
+    *,
+    timeout: float,
+) -> LiveMatchData | None:
+    """Fetch a BetExplorer match result and requested live odds.
+
+    A scored non-live event is returned with no minute to mark a final result.
+    Unsupported, upcoming, or not-yet-resolved matches return None.
+    """
+    parsed_url = urlparse(url)
+    hostname = (parsed_url.hostname or "").lower()
+    if parsed_url.scheme not in {"http", "https"} or not (
+        hostname == "betexplorer.com" or hostname.endswith(".betexplorer.com")
+    ):
+        return None
+    event_id = parsed_url.path.rstrip("/").rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[A-Za-z0-9]+", event_id):
+        return None
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive finite number of seconds")
+
+    endpoint = f"https://{hostname}/gres/ajax/live-results.php?GETeventId={event_id}"
+    request = Request(
+        endpoint,
+        headers={
+            "Accept": "application/json",
+            "Referer": url,
+            "User-Agent": "Mozilla/5.0",
+        },
+    )
+    with urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+
+    events = payload.get("events") if isinstance(payload, Mapping) else None
+    event = events.get(event_id) if isinstance(events, Mapping) else None
+    if not isinstance(event, Mapping):
+        return None
+
+    raw_score = event.get("score")
+    score = raw_score if isinstance(raw_score, str) and re.fullmatch(r"\d{1,2}:\d{1,2}", raw_score) else None
+    if event.get("finished") in (1, "1", True):
+        return LiveMatchData(score=score, minute=None, live_odds={}) if score else None
+    if event.get("live_bet") == "y":
+        raw_minute = event.get("minute")
+        if isinstance(raw_minute, str) and raw_minute.isdigit():
+            raw_minute = int(raw_minute)
+        if isinstance(raw_minute, int) and not isinstance(raw_minute, bool) and raw_minute > 0:
+            minute = f"{raw_minute}'"
+        elif isinstance(raw_minute, str) and raw_minute.strip():
+            minute = raw_minute.strip()
+            if re.fullmatch(r"\d+(?:\+\d+)?", minute):
+                minute = f"{minute}'"
+            elif minute.casefold() in {"half-time", "half time"}:
+                minute = "HT"
+        else:
+            minute = "LIVE"
+    else:
+        return None
+
+    live_odds = {}
+    for market, market_type in dict.fromkeys(picks):
+        value = _parse_live_event_odds(event, market, market_type)
+        if value is not None:
+            live_odds[(market, market_type)] = value
+        else:
+            logger.warning(
+                "[BetExplorerFinder] live odds unavailable on %s for %s (%s)",
+                url,
+                market,
+                market_type,
+            )
+    return LiveMatchData(score=score, minute=minute, live_odds=live_odds)
+
+
 class BetExplorerFinder(BaseMatchFinder):
     """Finder for BetExplorer football match data and odds."""
 
@@ -435,66 +565,98 @@ class BetExplorerFinder(BaseMatchFinder):
 
     _DECIMAL = re.compile(r"^\d+(\.\d+)?$")
 
-    def _configure_page_timeouts(self, session) -> None:
-        """Make browser navigation and action defaults match the 60-second policy."""
-        session.page.set_default_timeout(_BROWSER_TIMEOUT_MS)
-        session.page.set_default_navigation_timeout(_BROWSER_TIMEOUT_MS)
-
-    def _wait_for_selector(self, session, selector: str, *, state: str = "visible") -> None:
-        """Wait for a DOM control/content node before reading or interacting with it."""
-        session.page.wait_for_selector(selector, state=state, timeout=_BROWSER_TIMEOUT_MS)
-
-    def _wait_for_function(self, session, expression: str) -> None:
-        """Wait up to one minute for the live page's DOM/data condition."""
-        session.page.wait_for_function(expression, timeout=_BROWSER_TIMEOUT_MS)
-
-    def _click_selector(self, session, selector: str) -> bool:
-        """Wait for a click target, then let its DOM-settle wait run for up to one minute."""
-        self._wait_for_selector(session, selector)
-        return session.click(selector, hard_cap_ms=_BROWSER_TIMEOUT_MS)
-
-    def _average_decimals(self, soup):
-        """Decimal strings from oddsComparisonAll__average_text (skip CTA labels)."""
-        return [
-            d.get_text(strip=True)
-            for d in soup.find_all("div", class_="oddsComparisonAll__average_text")
-            if self._DECIMAL.match(d.get_text(strip=True))
+    def _extract_match_metadata(self, soup) -> tuple[str, str, datetime, str]:
+        """Read teams, event ID, and scheduled date from the static match page."""
+        teams = [
+            node.get_text(strip=True)
+            for node in soup.select(".list-details__item__title")
         ]
+        if len(teams) < 2 or not teams[0] or not teams[1]:
+            raise ValueError("match page is missing home or away team")
 
-    def _active_tab(self, soup):
-        """Title of the active bet-type tab (live 2026-10-12: li.oddsComparison__activeLi)."""
-        li = soup.select_one("#bettype_menu_best li.oddsComparison__activeLi")
-        return li.get("title") if li else None
+        event_node = soup.select_one("#eventID[data-event-id]")
+        event_id = event_node.get("data-event-id") if event_node else None
+        if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9]+", event_id):
+            raise ValueError("match page is missing a valid event ID")
 
-    def _click_market(self, session, selector, expected_n, allow_same: bool = False):
-        """Click a BetExplorer market tab and wait until its averages render.
+        for script in soup.find_all("script", type="application/ld+json"):
+            raw_json = script.string or script.get_text(strip=True)
+            if not raw_json:
+                continue
+            try:
+                data = json.loads(raw_json)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, list):
+                candidates = data
+            elif isinstance(data, Mapping):
+                graph = data.get("@graph")
+                if isinstance(graph, list):
+                    candidates = graph
+                elif isinstance(graph, Mapping):
+                    candidates = [graph]
+                else:
+                    candidates = [data]
+            else:
+                continue
+            for event in candidates:
+                if not isinstance(event, Mapping):
+                    continue
+                event_type = event.get("@type", [])
+                event_types = (
+                    event_type if isinstance(event_type, list) else [event_type]
+                )
+                if "SportsEvent" not in event_types:
+                    continue
+                start_date = event.get("startDate")
+                if not isinstance(start_date, str):
+                    continue
+                try:
+                    match_day = datetime.fromisoformat(
+                        start_date.replace("Z", "+00:00")
+                    ).date()
+                except ValueError:
+                    continue
+                return (
+                    teams[0],
+                    teams[1],
+                    datetime.combine(match_day, datetime.min.time()),
+                    event_id,
+                )
 
-        Live 2026-10-12 Coventry-Newcastle: `#bettype_menu_best` click returns while
-        averages still show 1X2 (3.19/3.58/2.20). BTTS becomes 1.57/2.34 and DC
-        1.67/1.30/1.36 only after ~1.5s. Reading immediately copies 1 and X.
-        """
-        title = selector.split('title="', 1)[1].split('"', 1)[0]
-        self._wait_for_selector(session, selector)
-        before = self._average_decimals(BeautifulSoup(session.page.content(), "html.parser"))
-        assert session.click(selector, hard_cap_ms=_BROWSER_TIMEOUT_MS), "Click failed"
-        condition = (
-            "() => {"
-            "const values = [...document.querySelectorAll('.oddsComparisonAll__average_text')]"
-            ".map(e => e.textContent.trim()).filter(v => /^\\d+\\.\\d+$/.test(v));"
-            f"const before = {json.dumps(before[:expected_n])};"
-            f"const count = {expected_n};"
-            "const changed = JSON.stringify(values.slice(0, count)) !== JSON.stringify(before);"
-            "const active = document.querySelector('#bettype_menu_best li.oddsComparison__activeLi');"
-            f"return values.length >= count && (changed || ({str(allow_same).lower()} && active?.getAttribute('title') === {json.dumps(title)}));"
-            "}"
+        raise ValueError("match page is missing a valid SportsEvent startDate")
+
+    def _fetch_market_fragment(self, event_id: str, match_url: str, market: str):
+        """Fetch and decode a raw BetExplorer odds fragment for one market."""
+        endpoint = f"https://www.betexplorer.com/match-odds/{event_id}/0/{market}/bestOdds/?lang=en"
+        request = Request(
+            endpoint,
+            headers={
+                "Accept": "application/json",
+                "Referer": match_url,
+                "User-Agent": "Mozilla/5.0",
+            },
         )
-        self._wait_for_function(session, condition)
-        soup = BeautifulSoup(session.page.content(), "html.parser")
-        avgs = self._average_decimals(soup)
-        changed = avgs[:expected_n] != before[:expected_n]
-        if len(avgs) >= expected_n and (changed or (allow_same and self._active_tab(soup) == title)):
-            return soup
-        raise TimeoutError(f"{selector} averages did not settle")
+        with urlopen(request, timeout=_ODDS_REQUEST_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if not isinstance(payload, Mapping):
+            raise ValueError("market response is not a JSON object")
+        fragment = payload.get("odds")
+        if not isinstance(fragment, str) or not fragment.strip():
+            raise ValueError("market response has no odds HTML fragment")
+        return BeautifulSoup(fragment, "html.parser")
+
+    def _average_decimals(self, soup) -> list[float]:
+        """Read market prices from raw API data attributes, with rendered-text fallback."""
+        odds = []
+        for element in soup.find_all("div", class_="oddsComparisonAll__average_text"):
+            value = element.get("data-odd") or element.get_text(strip=True)
+            if not isinstance(value, str) or not self._DECIMAL.fullmatch(value):
+                continue
+            odd = float(value)
+            if math.isfinite(odd) and odd > 0:
+                odds.append(odd)
+        return odds
 
     def _average_ou_handicaps(self, soup):
         """Average Over/Under odds across all bookmaker rows per half-line.
@@ -545,221 +707,139 @@ class BetExplorerFinder(BaseMatchFinder):
                 out[ui] = round(sum(under_vals) / len(under_vals), 2)
         return tuple(out)
 
-    def _wait_ou_handicaps(self, session):
-        """Wait for all five half-line rows, then return averaged O/U tuple.
-
-        Strict gate: every half-line must yield at least one bookmaker pair.
-        Returns the computed 10-tuple so the caller does not average twice.
-        """
-        condition = (
-            '() => ["0.50", "1.50", "2.50", "3.50", "4.50"].every(key => {'
-            'const row = document.querySelector(`[data-all-handicap="${key}"]`);'
-            "return row && row.querySelectorAll('.oddsComparisonAll__average_text[data-odd]').length >= 2;"
-            "})"
-        )
-        self._wait_for_function(session, condition)
-        soup = BeautifulSoup(session.page.content(), "html.parser")
-        ou_vals = self._average_ou_handicaps(soup)
-        # Strict readiness gate: every half-line must have produced averages
-        missing_keys = [
-            key
-            for key, (oi, ui) in {"0.50": (0, 1), "1.50": (2, 3), "2.50": (4, 5), "3.50": (6, 7), "4.50": (8, 9)}.items()
-            if ou_vals[oi] is None or ou_vals[ui] is None
-        ]
-        if missing_keys:
-            logger.warning("Over/Under half-lines missing averages: %s", missing_keys)
-            raise TimeoutError("Over/Under handicaps did not settle")
-        return ou_vals
-
     def _process_url_batch(self, urls: list) -> None:
-        """Process a batch of URLs in a single browser session (runs in its own thread)."""
+        """Fetch match pages and odds endpoints without starting a browser."""
         thread_name = threading.current_thread().name
         logger.info("[%s] Starting batch of %d URLs", thread_name, len(urls))
 
-        with browser(
-            solve_cloudflare=True,
-            interactive=True,
-            disable_resources=False,
-            headless=True,
-        ) as session:
-            self._configure_page_timeouts(session)
-            for url in urls:
-                try:
-                    try:
-                        session.fetch(
-                            url,
-                            wait_until="domcontentloaded",
-                            timeout=_BROWSER_TIMEOUT_MS,
-                        )
-                    except Exception as fetch_err:
-                        log_event(
-                            logger,
-                            event="source.fetch.retry",
-                            outcome="warning",
-                            reason_code="fetch_retry",
-                            level=30,
-                            message=f"[{thread_name}] BetExplorer fetch retry for {url}: {fetch_err}",
-                            source_key="betexplorer",
-                            url=url,
-                            attempt=1,
-                            max_attempts=2,
-                            error_type=type(fetch_err).__name__,
-                            error_message=str(fetch_err),
-                        )
-                        session.fetch(
-                            url,
-                            wait_until="domcontentloaded",
-                            timeout=_BROWSER_TIMEOUT_MS,
-                        )
+        for url in urls:
+            try:
+                soup = BeautifulSoup(fetch(url), "html.parser")
+                home_team, away_team, match_date, event_id = (
+                    self._extract_match_metadata(soup)
+                )
+            except Exception as exc:
+                exception_event(
+                    logger,
+                    event="match.parse.failed",
+                    reason_code="match_page_invalid",
+                    message=f"[{thread_name}] Failed to fetch or parse BetExplorer match page {url}: {exc}",
+                    source_key="betexplorer",
+                    url=url,
+                )
+                continue
 
+            odds_by_market = {}
+            with ThreadPoolExecutor(
+                max_workers=len(_ODDS_MARKETS), thread_name_prefix="betexp-odds"
+            ) as executor:
+                futures = {
+                    market: executor.submit(
+                        self._fetch_market_fragment, event_id, url, market
+                    )
+                    for market in _ODDS_MARKETS
+                }
+                for market, future in futures.items():
                     try:
-                        self._wait_for_selector(session, ".list-details__item__title")
-                        self._wait_for_selector(session, "#match-date")
+                        odds_by_market[market] = future.result()
                     except Exception as exc:
                         log_event(
                             logger,
-                            event="match.skipped",
-                            outcome="error",
-                            reason_code="critical_match_selectors_missing",
-                            level=40,
-                            message=f"[{thread_name}] Skipping BetExplorer match; critical team/date selectors missing: {url}",
-                            source_key="betexplorer",
-                            url=url,
-                            error_type=type(exc).__name__,
-                            error_message=str(exc),
-                        )
-                        continue
-
-                    try:
-                        self._wait_for_selector(session, "#bettype_menu_best")
-                        logger.debug("[%s] Odds tab menu found", thread_name)
-                    except Exception as exc:
-                        log_event(
-                            logger,
-                            event="match.skipped",
+                            event="source.market_odds.failed",
                             outcome="warning",
-                            reason_code="odds_tab_menu_missing",
+                            reason_code="market_odds_fetch_failed",
                             level=30,
-                            message=f"[{thread_name}] Skipping BetExplorer match; required odds tab menu missing: {url}",
+                            message=f"[{thread_name}] Failed to fetch BetExplorer {market} odds for {url}: {exc}",
                             source_key="betexplorer",
                             url=url,
+                            market=market,
                             error_type=type(exc).__name__,
                             error_message=str(exc),
                         )
-                        continue
 
-                    html = session.page.content()
-                    soup = BeautifulSoup(html, "html.parser")
-                    home_team = soup.select_one(".list-details__item:nth-child(1) .list-details__item__title").text.strip()
-                    away_team = soup.select_one(".list-details__item:nth-child(3) .list-details__item__title").text.strip()
-
-                    date_str = soup.select_one("#match-date").text.strip()
-                    date_part, time_part = date_str.split(" - ")
-                    day, month, year = map(int, date_part.split("."))
-                    hour, minute = map(int, time_part.split(":"))
-                    match_date = datetime(year, month, day, hour, minute).replace(hour=0, minute=0, second=0, microsecond=0)
-
-                    odds_1 = odds_X = odds_2 = odds_btts_yes = odds_btts_no = odds_dc_1x = odds_dc_12 = odds_dc_x2 = None
-                    odds_over05 = odds_under05 = odds_over15 = odds_under15 = odds_over25 = odds_under25 = odds_over35 = (
-                        odds_under35
-                    ) = odds_over45 = odds_under45 = None
-
-                    try:
-                        logger.info("[%s] Extracting 1x2 Odds", thread_name)
-                        soup = self._click_market(
-                            session,
-                            '#bettype_menu_best li[title="1X2"]',
-                            3,
-                            allow_same=True,
-                        )
-                        avgs = self._average_decimals(soup)
-                        odds_1, odds_X, odds_2 = avgs[0], avgs[1], avgs[2]
-                    except Exception as e:
-                        logger.warning("[%s] Failed to scrape 1X2 odds: %s", thread_name, e)
-
-                    try:
-                        logger.info("[%s] Extracting BTTS Odds", thread_name)
-                        soup = self._click_market(
-                            session,
-                            '#bettype_menu_best li[title="Both Teams To Score"]',
-                            2,
-                        )
-                        avgs = self._average_decimals(soup)
-                        odds_btts_yes, odds_btts_no = avgs[0], avgs[1]
-                    except Exception as e:
-                        logger.warning("[%s] Failed to scrape BTTS odds: %s", thread_name, e)
-
-                    try:
-                        logger.info("[%s] Extracting DC Odds", thread_name)
-                        soup = self._click_market(session, '#bettype_menu_best li[title="Double Chance"]', 3)
-                        avgs = self._average_decimals(soup)
-                        odds_dc_1x, odds_dc_12, odds_dc_x2 = avgs[0], avgs[1], avgs[2]
-                    except Exception as e:
-                        logger.warning("[%s] Failed to scrape DC odds: %s", thread_name, e)
-
-                    try:
-                        logger.info("[%s] Extracting Over/Under Odds", thread_name)
-                        ou_selector = '#bettype_menu_best li[title="Over/Under"]'
-                        all_selector = ".oddsComparison__ul.bestOddsComparison li#all"
-                        assert self._click_selector(session, ou_selector), "Click failed"
-                        assert self._click_selector(session, all_selector), "Click failed"
-                        ou_vals = self._wait_ou_handicaps(session)
-                        odds_over05, odds_under05 = ou_vals[0], ou_vals[1]
-                        odds_over15, odds_under15 = ou_vals[2], ou_vals[3]
-                        odds_over25, odds_under25 = ou_vals[4], ou_vals[5]
-                        odds_over35, odds_under35 = ou_vals[6], ou_vals[7]
-                        odds_over45, odds_under45 = ou_vals[8], ou_vals[9]
-                    except Exception as e:
-                        logger.warning("[%s] Failed to scrape O/U odds: %s", thread_name, e)
-
-                    odds = Odds(
-                        home=odds_1,
-                        draw=odds_X,
-                        away=odds_2,
-                        over_05=odds_over05,
-                        under_05=odds_under05,
-                        over_15=odds_over15,
-                        under_15=odds_under15,
-                        over_25=odds_over25,
-                        under_25=odds_under25,
-                        over_35=odds_over35,
-                        under_35=odds_under35,
-                        over_45=odds_over45,
-                        under_45=odds_under45,
-                        btts_yes=odds_btts_yes,
-                        btts_no=odds_btts_no,
-                        dc_1x=odds_dc_1x,
-                        dc_12=odds_dc_12,
-                        dc_x2=odds_dc_x2,
-                    )
-                    logger.info("[%s] %s", thread_name, odds)
-
-                    match = Match(
-                        home_team=home_team,
-                        away_team=away_team,
-                        datetime=match_date,
-                        predictions=None,
-                        odds=odds,
-                        result_url=url,
-                    )
-                    with self._add_match_lock:
-                        self.add_match(match)
-
-                except Exception as e:
-                    exception_event(
+            odds_values = {}
+            expected_counts = {"1x2": 3, "bts": 2, "dc": 3}
+            for market, expected_count in expected_counts.items():
+                fragment = odds_by_market.get(market)
+                if fragment is None:
+                    continue
+                values = self._average_decimals(fragment)
+                if len(values) < expected_count:
+                    log_event(
                         logger,
-                        event="match.parse.failed",
-                        reason_code="candidate_parse_failed",
-                        message=f"[{thread_name}] Failed to parse BetExplorer match {url}: {e}",
+                        event="source.market_odds.invalid",
+                        outcome="warning",
+                        reason_code="market_odds_values_missing",
+                        level=30,
+                        message=f"[{thread_name}] BetExplorer {market} response has fewer than {expected_count} odds for {url}",
                         source_key="betexplorer",
                         url=url,
+                        market=market,
+                        expected_count=expected_count,
+                        actual_count=len(values),
                     )
                     continue
+                odds_values[market] = values
+
+            ou_fragment = odds_by_market.get("ou")
+            ou_values = None
+            if ou_fragment is not None:
+                parsed_ou = self._average_ou_handicaps(ou_fragment)
+                if all(value is not None for value in parsed_ou):
+                    ou_values = parsed_ou
+                else:
+                    log_event(
+                        logger,
+                        event="source.market_odds.invalid",
+                        outcome="warning",
+                        reason_code="market_odds_values_missing",
+                        level=30,
+                        message=f"[{thread_name}] BetExplorer Over/Under response is missing one or more half-lines for {url}",
+                        source_key="betexplorer",
+                        url=url,
+                        market="ou",
+                    )
+
+            result = odds_values.get("1x2", [])
+            btts = odds_values.get("bts", [])
+            double_chance = odds_values.get("dc", [])
+            odds = Odds(
+                home=result[0] if len(result) == 3 else None,
+                draw=result[1] if len(result) == 3 else None,
+                away=result[2] if len(result) == 3 else None,
+                over_05=ou_values[0] if ou_values else None,
+                under_05=ou_values[1] if ou_values else None,
+                over_15=ou_values[2] if ou_values else None,
+                under_15=ou_values[3] if ou_values else None,
+                over_25=ou_values[4] if ou_values else None,
+                under_25=ou_values[5] if ou_values else None,
+                over_35=ou_values[6] if ou_values else None,
+                under_35=ou_values[7] if ou_values else None,
+                over_45=ou_values[8] if ou_values else None,
+                under_45=ou_values[9] if ou_values else None,
+                btts_yes=btts[0] if len(btts) == 2 else None,
+                btts_no=btts[1] if len(btts) == 2 else None,
+                dc_1x=double_chance[0] if len(double_chance) == 3 else None,
+                dc_12=double_chance[1] if len(double_chance) == 3 else None,
+                dc_x2=double_chance[2] if len(double_chance) == 3 else None,
+            )
+            logger.info("[%s] %s", thread_name, odds)
+
+            match = Match(
+                home_team=home_team,
+                away_team=away_team,
+                datetime=match_date,
+                predictions=None,
+                odds=odds,
+                result_url=url,
+            )
+            with self._add_match_lock:
+                self.add_match(match)
 
         logger.info("[%s] Batch complete", thread_name)
 
     def get_matches(self, urls) -> None:
-        """Open browser tabs per match URL and scrape odds across tab clicks."""
+        """Fetch match data and odds using bounded direct HTTP requests."""
         if not urls:
             return
 

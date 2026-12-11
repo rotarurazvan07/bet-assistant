@@ -6,13 +6,16 @@ Finder max_concurrency set to 1 for deterministic single-thread batch path.
 
 import datetime as dtmod
 import importlib
+import json
+from urllib.parse import urlparse
 
 import pytest
+from bs4 import BeautifulSoup
 
 from bet_crawler.finders.BetExplorerFinder import BETEXPLORER_NAME, BetExplorerFinder
+from bet_framework.markets.enums import MarketKey, MarketType
 
 from .finder_test_helpers import (
-    fake_browser,
     load_fixture,
     make_finder,
     patch_fetch,
@@ -44,6 +47,151 @@ def _freeze_discovery_clock(monkeypatch) -> None:
 def _finder(**kw):
     finder, collector = make_finder(BetExplorerFinder, **kw)
     return relax_date_window(finder), collector
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> None:
+    event_id = "Uk44Jhpn"
+    payload = {
+        "events": {
+            event_id: {
+                "live_bet": "y",
+                "score": "1:0",
+                "minute": 36,
+                "live_odds_1x2": {"average": {"1": {"value": "2.25"}, "x": {"value": "3.10"}, "2": {"value": "3.60"}}},
+                "live_odds_btts": {"average": {"yes": {"value": "2.34"}, "no": {"value": "1.50"}}},
+                "live_odds_dc": {"average": {"1x": {"value": "1.40"}, "12": {"value": "1.35"}, "x2": {"value": "1.65"}}},
+                "live_odds_ou": {"2.5": {"average": {"over": {"value": "1.85"}, "under": {"value": "1.95"}}}},
+            }
+        }
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode("utf-8")
+
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append((request, timeout))
+        return FakeResponse()
+
+    monkeypatch.setattr(be, "urlopen", fake_urlopen)
+    url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
+    picks = [
+        (MarketKey.AWAY, MarketType.RESULT),
+        (MarketKey.BTTS_YES, MarketType.BTTS),
+        (MarketKey.DC_X2, MarketType.DOUBLE_CHANCE),
+        (MarketKey.UNDER_25, MarketType.OVER_UNDER_25),
+    ]
+
+    result = be.fetch_live_match_data(url, picks, timeout=1.5)
+
+    assert result is not None
+    assert result.score == "1:0"
+    assert result.minute == "36'"
+    assert result.live_odds == {
+        (MarketKey.AWAY, MarketType.RESULT): 3.6,
+        (MarketKey.BTTS_YES, MarketType.BTTS): 2.34,
+        (MarketKey.DC_X2, MarketType.DOUBLE_CHANCE): 1.65,
+        (MarketKey.UNDER_25, MarketType.OVER_UNDER_25): 1.95,
+    }
+    request, timeout = requests[0]
+    assert request.full_url == (
+        "https://www.betexplorer.com/gres/ajax/live-results.php?GETeventId=Uk44Jhpn"
+    )
+    assert timeout == 1.5
+
+
+def test_fetch_live_match_data_returns_none_for_unsupported_urls() -> None:
+    assert be.fetch_live_match_data("https://example.com/match/Uk44Jhpn/", [], timeout=1) is None
+
+
+def test_fetch_live_match_data_returns_final_score_without_minute(monkeypatch) -> None:
+    event_id = "Uk44Jhpn"
+    payload = {"events": {event_id: {"finished": 1, "live_bet": "n", "score": "2:1", "minute": ""}}}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
+
+    result = be.fetch_live_match_data(url, [], timeout=1)
+
+    assert result is not None
+    assert result.score == "2:1"
+    assert result.minute is None
+    assert result.live_odds == {}
+
+
+def test_fetch_live_match_data_does_not_treat_unfinished_score_as_final(monkeypatch) -> None:
+    event_id = "Uk44Jhpn"
+    payload = {"events": {event_id: {"finished": 0, "live_bet": "n", "score": "0:0", "minute": ""}}}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
+
+    assert be.fetch_live_match_data(url, [], timeout=1) is None
+
+
+def test_fetch_live_match_data_never_returns_a_finished_minute_for_live_events(monkeypatch) -> None:
+    event_id = "Uk44Jhpn"
+    payload = {"events": {event_id: {"finished": 0, "live_bet": "y", "score": "0:0"}}}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
+
+    result = be.fetch_live_match_data(url, [], timeout=1)
+
+    assert result is not None
+    assert result.minute == "LIVE"
 
 
 class TestDiscovery:
@@ -111,48 +259,61 @@ class TestGetMatches:
 
 
 class TestProcessUrlBatch:
-    def _session_map(self, monkeypatch, fetch_error: bool = False):
-        base_html = load_fixture("betexplorer", "match_base.html")
-        x2 = load_fixture("betexplorer", "match_1x2.html")
-        btts = load_fixture("betexplorer", "match_btts.html")
-        dc = load_fixture("betexplorer", "match_dc.html")
-        ou = load_fixture("betexplorer", "match_ou.html")
+    match_url = "https://www.betexplorer.com/match/in-window-1/"
 
-        def content_for(clicks):
-            if not clicks:
-                return base_html
-            # BetExplorer clicks pass full selectors (single-arg click()); scan
-            # the click history (newest first) for market keywords.
-            for entry in reversed(clicks):
-                if "1X2" in entry:
-                    return x2
-                if "Both Teams" in entry:
-                    return btts
-                if "Double Chance" in entry:
-                    return dc
-                if "Over/Under" in entry or "li#all" in entry:
-                    return ou
-            return base_html
+    def _patch_market_endpoints(self, monkeypatch, *, failures=(), fragments=None):
+        market_files = {
+            "1x2": "match_1x2.html",
+            "bts": "match_btts.html",
+            "dc": "match_dc.html",
+            "ou": "match_ou.html",
+        }
+        market_html = {
+            market: load_fixture("betexplorer", filename)
+            for market, filename in market_files.items()
+        }
+        if fragments:
+            market_html.update(fragments)
+        requests = []
 
-        content_map = {"https://www.betexplorer.com/match/in-window-1/": content_for}
-        err = ("https://www.betexplorer.com/match/in-window-1/",) if fetch_error else ()
-        return fake_browser(monkeypatch, be, content_map, fetch_error_urls=err)
+        def fake_urlopen(request, timeout):
+            market = urlparse(request.full_url).path.split("/")[4]
+            requests.append((request, timeout))
+            if market in failures:
+                raise TimeoutError(f"{market} endpoint timed out")
+            return _FakeResponse(
+                json.dumps({"odds": market_html[market]}).encode("utf-8")
+            )
+
+        monkeypatch.setattr(be, "urlopen", fake_urlopen)
+        return requests
 
     def test_full_odds_flow_adds_match(self, monkeypatch) -> None:
-        session = self._session_map(monkeypatch)
+        patch_fetch(
+            monkeypatch,
+            be,
+            {self.match_url: load_fixture("betexplorer", "match_base.html")},
+        )
+        requests = self._patch_market_endpoints(monkeypatch)
         finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
+        finder._process_url_batch([self.match_url])
         assert len(collector) == 1
-        assert session.default_timeout == session.navigation_timeout == 60_000
-        assert all(call[2] == 60_000 for call in session.wait_for_selector_calls)
-        assert all(timeout == 60_000 for _, timeout in session.wait_for_function_calls)
-        assert all(kwargs["timeout"] == 60_000 for kwargs in session.fetch_kwargs)
-        assert all(kwargs["hard_cap_ms"] == 60_000 for kwargs in session.click_kwargs)
+        assert len(requests) == 4
+        assert {request.full_url for request, _ in requests} == {
+            f"https://www.betexplorer.com/match-odds/event1/0/{market}/bestOdds/?lang=en"
+            for market in ("1x2", "bts", "dc", "ou")
+        }
+        assert all(
+            timeout == be._ODDS_REQUEST_TIMEOUT_SECONDS for _, timeout in requests
+        )
+        assert all(
+            request.get_header("Referer") == self.match_url for request, _ in requests
+        )
         m = collector.first
         assert m.home_team == "Arsenal"
         assert m.away_team == "Chelsea"
-        assert m.datetime.year == 2035
-        assert m.result_url == "https://www.betexplorer.com/match/in-window-1/"
+        assert m.datetime == dtmod.datetime(2035, 6, 15)
+        assert m.result_url == self.match_url
         odds = m.odds
         assert odds.home == 2.10
         assert odds.draw == 3.40
@@ -170,118 +331,76 @@ class TestProcessUrlBatch:
         assert (odds.dc_1x, odds.dc_12, odds.dc_x2) != (odds.home, odds.draw, odds.away)
         assert (odds.btts_yes, odds.btts_no) != (odds.home, odds.draw)
 
-    def test_stale_1x2_averages_do_not_fill_dc_or_btts(self, monkeypatch) -> None:
-        """Live t+0: BTTS/DC click still shows 1X2 averages."""
-        monkeypatch.setattr(be, "_BROWSER_TIMEOUT_MS", 0)
-        base_html = load_fixture("betexplorer", "match_base.html")
-        x2 = load_fixture("betexplorer", "match_1x2.html")
-        ou = load_fixture("betexplorer", "match_ou.html")
-
-        def content_for(clicks):
-            if not clicks:
-                return base_html
-            for entry in reversed(clicks):
-                if "Over/Under" in entry or "li#all" in entry:
-                    return ou
-                if "1X2" in entry or "Both Teams" in entry or "Double Chance" in entry:
-                    return x2
-            return base_html
-
-        fake_browser(
+    def test_market_failure_keeps_successful_odds(self, monkeypatch) -> None:
+        patch_fetch(
             monkeypatch,
             be,
-            {"https://www.betexplorer.com/match/in-window-1/": content_for},
+            {self.match_url: load_fixture("betexplorer", "match_base.html")},
         )
+        self._patch_market_endpoints(monkeypatch, failures={"bts"})
         finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
+        finder._process_url_batch([self.match_url])
         assert len(collector) == 1
         odds = collector.first.odds
         assert odds.home == 2.10
         assert odds.btts_yes is None
-        assert odds.dc_1x is None
+        assert odds.dc_1x == 1.67
         assert odds.over_25 == 1.70
 
-    def test_retry_after_fetch_error(self, monkeypatch) -> None:
-        session = self._session_map(monkeypatch, fetch_error=True)
-        calls = {"n": 0}
-        orig_fetch = session.fetch
+    def test_match_page_failure_does_not_stop_batch(self, monkeypatch) -> None:
+        failed_url = "https://www.betexplorer.com/match/unavailable/"
+        base_html = load_fixture("betexplorer", "match_base.html")
 
-        def flaky_fetch(url, **kw):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise RuntimeError("timeout")
-            return orig_fetch(url, **kw)
+        def fake_fetch(url):
+            if url == failed_url:
+                raise TimeoutError("match page timed out")
+            return base_html
 
-        session.fetch_error_urls = ()  # clear: only first call should fail
-        session.fetch = flaky_fetch
+        patch_fetch(monkeypatch, be, fake_fetch)
+        requests = self._patch_market_endpoints(monkeypatch)
         finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
+        finder._process_url_batch([failed_url, self.match_url])
         assert len(collector) == 1
+        assert collector.first.result_url == self.match_url
+        assert len(requests) == 4
 
-    def test_missing_critical_selectors_skips_url(self, monkeypatch) -> None:
-        content_map = {"https://www.betexplorer.com/match/empty/": "<html><body><p>nothing</p></body></html>"}
-        fake_browser(monkeypatch, be, content_map)
+    def test_missing_match_metadata_skips_url(self, monkeypatch) -> None:
+        patch_fetch(
+            monkeypatch,
+            be,
+            {self.match_url: "<html><body><p>nothing</p></body></html>"},
+        )
+        requests = self._patch_market_endpoints(monkeypatch)
         finder, collector = _finder()
-        finder._process_url_batch(["https://www.betexplorer.com/match/empty/"])
+        finder._process_url_batch([self.match_url])
         assert len(collector) == 0
+        assert requests == []
 
-    def test_broken_page_no_crash(self, monkeypatch) -> None:
-        content_map = {"https://www.betexplorer.com/match/broken/": load_fixture("betexplorer", "broken.html")}
-        fake_browser(monkeypatch, be, content_map)
-        finder, collector = _finder()
-        finder._process_url_batch(["https://www.betexplorer.com/match/broken/"])
-        assert len(collector) == 0
+    def test_incomplete_over_under_market_is_not_mapped(self, monkeypatch) -> None:
+        ou = BeautifulSoup(load_fixture("betexplorer", "match_ou.html"), "html.parser")
+        ou.select_one('[data-all-handicap="4.50"]').decompose()
+        patch_fetch(
+            monkeypatch,
+            be,
+            {self.match_url: load_fixture("betexplorer", "match_base.html")},
+        )
+        self._patch_market_endpoints(monkeypatch, fragments={"ou": str(ou)})
+        finder, collector = _finder(contributes_odds=True)
+        finder._process_url_batch([self.match_url])
+        assert len(collector) == 1
+        assert collector.first.odds.over_05 is None
+        assert collector.first.odds.over_45 is None
 
     def test_average_ou_handicaps_multi_row(self, monkeypatch) -> None:
-        """Multi-row O/U: each half-line averaged across bookmakers."""
-        self._session_map(monkeypatch)
-        finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
-        odds = collector.first.odds
-        # Averaged values (3 rows per half-line) -> same as single row due to rounding
-        assert odds.over_05 == 1.10
-        assert odds.under_05 == 8.00
-        assert odds.over_15 == 1.35
-        assert odds.under_15 == 3.10
-        assert odds.over_25 == 1.70
-        assert odds.under_25 == 2.10
-        assert odds.over_35 == 3.20
-        assert odds.under_35 == 1.34
-        assert odds.over_45 == 6.50
-        assert odds.under_45 == 1.09
-        # 1X2/BTTS/DC unchanged (site averages)
-        assert odds.home == 2.10
-        assert odds.draw == 3.40
-        assert odds.away == 3.75
-        assert odds.btts_yes == 1.57
-        assert odds.btts_no == 2.34
-        assert odds.dc_1x == 1.67
-        assert odds.dc_12 == 1.30
-        assert odds.dc_x2 == 1.36
+        finder, _ = _finder()
+        ou = BeautifulSoup(load_fixture("betexplorer", "match_ou.html"), "html.parser")
+        values = finder._average_ou_handicaps(ou)
+        assert values == (1.1, 8.0, 1.35, 3.1, 1.7, 2.1, 3.2, 1.34, 6.5, 1.09)
 
-    def test_average_ou_sparse(self, monkeypatch) -> None:
-        """Sparse O/U rows with missing/empty data-odd are skipped."""
-        # The fixture already has 3 rows per half-line with all numeric
-        # This test verifies the averaging logic handles sparse data
-        self._session_map(monkeypatch)
-        finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
-        odds = collector.first.odds
-        # Should match multi-row test
-        assert odds.over_05 == 1.10
-        assert odds.under_05 == 8.00
-
-    def test_average_ou_single_row_unchanged(self, monkeypatch) -> None:
+    def test_average_ou_single_row_unchanged(self) -> None:
         """Single bookmaker row per half-line returns values unchanged."""
-        base_html = load_fixture("betexplorer", "match_base.html")
-        x2 = load_fixture("betexplorer", "match_1x2.html")
-        btts = load_fixture("betexplorer", "match_btts.html")
-        dc = load_fixture("betexplorer", "match_dc.html")
-        ou_single = load_fixture("betexplorer", "match_ou.html")
-        # Keep only first pair per half-line (remove extra bookmakers)
-        # The fixture has 3 pairs per half-line; we need to reduce to 1
-        # Simpler: replace the whole fixture with single-row version
-        ou_single = """<html><body><div data-all-handicap="0.50">
+        ou_single = BeautifulSoup(
+            """<html><body><div data-all-handicap="0.50">
 <div class="oddsComparisonAll__average_text" data-odd="1.10">o</div>
 <div class="oddsComparisonAll__average_text" data-odd="8.00">u</div>
 </div><div data-all-handicap="1.50">
@@ -296,37 +415,22 @@ class TestProcessUrlBatch:
 </div><div data-all-handicap="4.50">
 <div class="oddsComparisonAll__average_text" data-odd="6.50">o</div>
 <div class="oddsComparisonAll__average_text" data-odd="1.09">u</div>
-</div></body></html>"""
-
-        def content_for(clicks):
-            if not clicks:
-                return base_html
-            for entry in reversed(clicks):
-                if "1X2" in entry:
-                    return x2
-                if "Both Teams" in entry:
-                    return btts
-                if "Double Chance" in entry:
-                    return dc
-                if "Over/Under" in entry or "li#all" in entry:
-                    return ou_single
-            return base_html
-
-        fake_browser(monkeypatch, be, {"https://www.betexplorer.com/match/in-window-1/": content_for})
-        finder, collector = _finder(contributes_odds=True)
-        finder._process_url_batch(["https://www.betexplorer.com/match/in-window-1/"])
-        odds = collector.first.odds
-        # Single row -> unchanged values
-        assert odds.over_05 == 1.10
-        assert odds.under_05 == 8.00
-        assert odds.over_15 == 1.35
-        assert odds.under_15 == 3.10
-        assert odds.over_25 == 1.70
-        assert odds.under_25 == 2.10
-        assert odds.over_35 == 3.20
-        assert odds.under_35 == 1.34
-        assert odds.over_45 == 6.50
-        assert odds.under_45 == 1.09
+            </div></body></html>""",
+            "html.parser",
+        )
+        finder, _ = _finder()
+        assert finder._average_ou_handicaps(ou_single) == (
+            1.1,
+            8.0,
+            1.35,
+            3.1,
+            1.7,
+            2.1,
+            3.2,
+            1.34,
+            6.5,
+            1.09,
+        )
 
 
 class TestSourceName:

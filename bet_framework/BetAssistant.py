@@ -6,7 +6,7 @@ Combines three concerns into a single, self-contained module:
 
   1. ANALYSIS & SLIP BUILDING  — Score and select picks from a match DataFrame.
   2. SLIP STORAGE              — Persist slips/legs in a local SQLite database.
-  3. RESULT VALIDATION         — Scrape live / full-time scores and settle legs.
+  3. RESULT VALIDATION         — Retrieve provider match data and settle legs.
 
 No external database manager is required.  Feed match data via load_matches(df)
 and the module handles everything else.
@@ -40,21 +40,18 @@ picks, preventing the slip from drifting far from the target total odds.
 
 import hashlib
 import math
-import re
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 from threading import Event, Lock
 from typing import Any
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from bs4 import BeautifulSoup
-from scrape_kit import BaseStorageManager, browser, get_logger
-from scrape_kit.fetcher import fetch, is_blocked
+from scrape_kit import BaseStorageManager, get_logger
 
 from bet_framework.core.consensus import calc_consensus
+from bet_framework.core.live_data import LiveMatchData, LiveMatchDataProvider
 from bet_framework.core.outcomes import determine_outcome, parse_score
 from bet_framework.core.scoring import (
     adjusted_consensus,
@@ -82,6 +79,7 @@ from bet_framework.markets.enums import MarketKey, MarketType, MatchStatus, Outc
 from bet_framework.markets.keys import stripped_key
 
 logger = get_logger(__name__)
+LIVE_DATA_TIMEOUT_SECONDS = 8.0
 
 # (cons_col, odds_col, display_label)
 # Key-indexed by MarketType, derived from the canonical catalog
@@ -89,274 +87,6 @@ logger = get_logger(__name__)
 MARKET_MAP: dict[MarketType, list[tuple[str, str, MarketKey]]] = {}
 for _spec in MARKET_CATALOG:
     MARKET_MAP.setdefault(MarketType(_spec.market_type), []).append((_spec.cons_key, _spec.odds_key, MarketKey(_spec.key)))
-
-
-def _parse_match_result_html(html: str, url: str) -> MatchResultInfo:
-    """
-    Parse a result page HTML and return the MatchResultInfo.
-    """
-    result = MatchResultInfo(status=MatchStatus.PENDING)
-    soup = BeautifulSoup(html, "html.parser")
-
-    if soup.find(id="js-score") or soup.find(id="js-eventstage") or soup.find(id="js-partial"):
-        return _parse_betexplorer_result(soup)
-
-    status_text = _extract_status_text(soup)
-    is_finished, is_live, minute = _determine_match_status(status_text, soup)
-
-    # If match hasn't started yet, don't look for scores (prevents future stat leaks)
-    if not (is_finished or is_live):
-        return result
-
-    score = _extract_score(soup)
-    if score:
-        result.score = score
-
-    if is_finished:
-        result.status = "FT"
-    elif is_live:
-        result.status = "LIVE"
-        result.minute = minute
-
-    return result
-
-
-def _parse_betexplorer_result(soup: BeautifulSoup) -> MatchResultInfo:
-    """Parse BetExplorer's score, event-stage, and finished partial-score nodes."""
-    result = MatchResultInfo(status=MatchStatus.PENDING)
-    score_node = soup.find(id="js-score")
-    score_text = ""
-    if score_node:
-        score_text = score_node.get_text(strip=True) or score_node.get("title", "")
-
-    score_rx = re.compile(r"(\d{1,2})\s*:\s*(\d{1,2})")
-    partial_node = soup.find(id="js-partial")
-    if partial_node:
-        partial_scores = score_rx.findall(partial_node.get_text(" ", strip=True))
-        if partial_scores:
-            home, away = partial_scores[-1]
-            result.status = MatchStatus.FT
-            result.score = f"{home}:{away}"
-            return result
-
-    score_match = score_rx.search(score_text)
-    score = f"{score_match.group(1)}:{score_match.group(2)}" if score_match else ""
-    stage_node = soup.find(id="js-eventstage")
-    stage = stage_node.get_text("", strip=True) if stage_node else ""
-    normalized_stage = stage.casefold()
-
-    if normalized_stage in {"finished", "full-time", "full time", "ft"}:
-        if score:
-            result.status = MatchStatus.FT
-            result.score = score
-        return result
-
-    if normalized_stage == "half-time":
-        if score:
-            result.status = MatchStatus.LIVE
-            result.score = score
-            result.minute = "HT"
-        return result
-
-    minute_match = re.fullmatch(r"(\d+)\s*['’′]?", stage)
-    if minute_match and score:
-        result.status = MatchStatus.LIVE
-        result.score = score
-        result.minute = f"{minute_match.group(1)}'"
-    return result
-
-
-def _parse_betexplorer_live_odds(html: str, market: MarketKey, market_type: MarketType) -> float | None:
-    """Return the average bookmaker price for the selected pick in the live odds table."""
-    soup = BeautifulSoup(html, "html.parser")
-    decimal_rx = re.compile(r"^\d+(?:\.\d+)?$")
-    market_tables = {
-        MarketType.RESULT: ("1x2", {MarketKey.HOME: 0, MarketKey.DRAW: 1, MarketKey.AWAY: 2}),
-        MarketType.BTTS: ("btts", {MarketKey.BTTS_YES: 0, MarketKey.BTTS_NO: 1}),
-        MarketType.DOUBLE_CHANCE: ("dc", {MarketKey.DC_1X: 0, MarketKey.DC_12: 1, MarketKey.DC_X2: 2}),
-        MarketType.OVER_UNDER_05: ("ou", {MarketKey.OVER_05: 0, MarketKey.UNDER_05: 1}),
-        MarketType.OVER_UNDER_15: ("ou", {MarketKey.OVER_15: 0, MarketKey.UNDER_15: 1}),
-        MarketType.OVER_UNDER_25: ("ou", {MarketKey.OVER_25: 0, MarketKey.UNDER_25: 1}),
-        MarketType.OVER_UNDER_35: ("ou", {MarketKey.OVER_35: 0, MarketKey.UNDER_35: 1}),
-        MarketType.OVER_UNDER_45: ("ou", {MarketKey.OVER_45: 0, MarketKey.UNDER_45: 1}),
-    }
-    table = market_tables.get(market_type)
-    if table is None:
-        return None
-    table_key, indices = table
-    index = indices.get(market)
-    if index is None:
-        return None
-    rows = soup.select(f"#odds-content-{table_key} .oddsComparison__liveOdds_row")
-    if rows:
-        prices = []
-        for row in rows:
-            values = [
-                node.get_text(strip=True)
-                for node in row.select(".oddsComparison__liveOdds_odd")
-                if decimal_rx.fullmatch(node.get_text(strip=True))
-            ]
-            if len(values) > index:
-                prices.append(float(values[index]))
-        return round(sum(prices) / len(prices), 2) if prices else None
-
-    # Keep support for pre-match table markup in parser callers and fixtures.
-    if table_key != "ou":
-        values = [
-            node.get_text(strip=True)
-            for node in soup.select(".oddsComparisonAll__average_text")
-            if decimal_rx.fullmatch(node.get_text(strip=True))
-        ]
-        index = indices.get(market)
-        return float(values[index]) if index is not None and len(values) > index else None
-
-    handicap = {
-        MarketType.OVER_UNDER_05: "0.50",
-        MarketType.OVER_UNDER_15: "1.50",
-        MarketType.OVER_UNDER_25: "2.50",
-        MarketType.OVER_UNDER_35: "3.50",
-        MarketType.OVER_UNDER_45: "4.50",
-    }[market_type]
-    row = soup.select_one(f'[data-all-handicap="{handicap}"]')
-    if not row:
-        return None
-    values = [
-        node.get("data-odd", "")
-        for node in row.select(".oddsComparisonAll__average_text[data-odd]")
-        if decimal_rx.fullmatch(node.get("data-odd", ""))
-    ]
-    return float(values[index]) if index is not None and len(values) > index else None
-
-
-def _fetch_betexplorer_live_odds(
-    url: str, picks: list[tuple[MarketKey, MarketType]]
-) -> dict[tuple[MarketKey, MarketType], float]:
-    """Open BetExplorer's live-odds view and read odds for each unique pick."""
-    timeout_ms = 60_000
-    requested = dict.fromkeys((MarketKey(market), MarketType(market_type)) for market, market_type in picks)
-    odds: dict[tuple[MarketKey, MarketType], float] = {}
-    market_tabs = {
-        MarketType.RESULT: "1x2",
-        MarketType.BTTS: "btts",
-        MarketType.DOUBLE_CHANCE: "dc",
-        MarketType.OVER_UNDER_05: "ou",
-        MarketType.OVER_UNDER_15: "ou",
-        MarketType.OVER_UNDER_25: "ou",
-        MarketType.OVER_UNDER_35: "ou",
-        MarketType.OVER_UNDER_45: "ou",
-    }
-
-    with browser(solve_cloudflare=True, interactive=True, headless=True) as session:
-        session.fetch(url, wait_until="domcontentloaded", timeout=timeout_ms)
-        session.page.wait_for_selector("#live-odds-tab", timeout=timeout_ms)
-        if not session.click("#live-odds-tab", hard_cap_ms=timeout_ms):
-            raise RuntimeError(f"Could not open BetExplorer live odds for {url}")
-
-        by_market_type: dict[MarketType, list[MarketKey]] = {}
-        for market, market_type in requested:
-            by_market_type.setdefault(market_type, []).append(market)
-
-        for market_type, markets in by_market_type.items():
-            market_key = market_tabs.get(market_type)
-            if market_key is None:
-                raise ValueError(f"Unsupported BetExplorer market type: {market_type}")
-            selector = f'#bettype_menu_live li[data-live-bet-type="{market_key}"]'
-            session.page.wait_for_selector(selector, timeout=timeout_ms)
-            if not session.click(selector, hard_cap_ms=timeout_ms):
-                raise RuntimeError(f"Could not open BetExplorer {market_type} odds for {url}")
-            session.page.wait_for_function(
-                "() => {"
-                f"const tab = document.querySelector('#bettype_menu_live li[data-live-bet-type=\"{market_key}\"]');"
-                "return tab?.classList.contains('oddsComparison__liveOdds_activeLi');"
-                "}",
-                timeout=timeout_ms,
-            )
-            html = session.page.content()
-            for market in markets:
-                value = _parse_betexplorer_live_odds(html, market, market_type)
-                if value is not None:
-                    odds[(market, market_type)] = value
-                else:
-                    logger.warning(
-                        "[BetAssistant] live odds unavailable on %s for %s (%s)",
-                        url,
-                        market,
-                        market_type,
-                    )
-    return odds
-
-
-def _extract_status_text(soup: BeautifulSoup) -> str:
-    """Extract status text from specialized containers or fallback to global search."""
-    status_container = soup.find(id="status-container")
-    gametime_container = soup.find(id="gametime-container")
-
-    status_parts = []
-    if status_container:
-        status_parts.append(status_container.get_text(strip=True))
-    if gametime_container:
-        status_parts.append(gametime_container.get_text(strip=True))
-    status_text = " ".join(status_parts).strip()
-
-    # Global fallback for status if containers are empty
-    if not status_text:
-        all_text_start = soup.get_text(separator=" ", strip=True)[:2000]
-        for marker in [MatchStatus.FT, MatchStatus.FINISHED, MatchStatus.HT]:
-            if marker in all_text_start:
-                status_text = marker
-                break
-
-    return status_text
-
-
-def _determine_match_status(status_text: str, soup: BeautifulSoup) -> tuple[bool, bool, str]:
-    """
-    Determine if match is finished or live, and extract minute if live.
-    Returns: (is_finished, is_live, minute)
-    """
-    is_finished = MatchStatus.FT in status_text or MatchStatus.FINISHED in status_text
-    minute_rx = re.compile(r"(\d+'|HT)")
-
-    # Check status_text for minute
-    match_live = minute_rx.search(status_text)
-    if match_live:
-        return is_finished, True, match_live.group(1)
-
-    # Heuristic: search globally for minutes if specialized tags missed it
-    if not is_finished:
-        match_live = minute_rx.search(soup.get_text()[:2000])
-        if match_live:
-            return is_finished, True, match_live.group(1)
-
-    return is_finished, False, ""
-
-
-def _extract_score(soup: BeautifulSoup) -> str | None:
-    """
-    Extract score from the page. Tries multiple strategies in order of priority.
-    Returns score as "X:Y" or None if not found.
-    """
-    score_rx = re.compile(r"(\d{1,2})\s*:\s*(\d{1,2})")
-
-    # 1. Prioritize Soccervista livescore-container
-    score_container = soup.find(id="livescore-container")
-    score_text = score_container.get_text(strip=True) if score_container else ""
-    match_score = score_rx.search(score_text)
-
-    if not match_score:
-        # 2. Fallback: search in common score-like classes
-        score_div = soup.find("div", class_=re.compile(r"font-bold.*text-center", re.IGNORECASE))
-        if score_div:
-            match_score = score_rx.search(score_div.get_text(strip=True))
-
-    if not match_score:
-        # 3. Last resort: global search for the FIRST X:Y pattern in page header
-        match_score = score_rx.search(soup.get_text()[:2000])
-
-    if match_score:
-        return f"{match_score.group(1)}:{match_score.group(2)}"
-
-    return None
 
 
 class BetAssistant(BaseStorageManager):
@@ -387,6 +117,8 @@ class BetAssistant(BaseStorageManager):
         self,
         db_path: str,
         tz: ZoneInfo,
+        *,
+        live_data_provider: LiveMatchDataProvider | None = None,
     ) -> None:
         """
         Parameters
@@ -394,10 +126,12 @@ class BetAssistant(BaseStorageManager):
         db_path     : Path to the SQLite file (created if it doesn't exist).
         tz          : Timezone (ZoneInfo) for generation-time filtering.
                       Must be provided by caller; no fallback in production code.
+        live_data_provider: Provider returning match score, minute, and applicable live odds.
         """
         super().__init__(db_path)
         self._df = pd.DataFrame()
         self._tz = tz
+        self._live_data_provider = live_data_provider
 
     def _create_tables(self) -> None:
         """Create slips and legs tables if missing."""
@@ -1090,8 +824,8 @@ class BetAssistant(BaseStorageManager):
                 self.update_leg(leg_id, outcome_info.outcome, final_score=info.score)
                 return outcome_info
 
-        elif info.status == MatchStatus.LIVE and info.score:
-            self.update_leg(leg_id, Outcome.LIVE, final_score=info.score)
+        elif info.status == MatchStatus.LIVE:
+            self.update_leg(leg_id, Outcome.LIVE, final_score=info.score or None)
             return outcome_info
 
         return None
@@ -1101,7 +835,7 @@ class BetAssistant(BaseStorageManager):
         progress_callback: Callable[[int, int, str], None] | None = None,
         cancel_event: Event | None = None,
     ) -> ValidationReport:
-        """Scrape result pages, settle legs, and optionally report progress."""
+        """Retrieve match data from the provider, settle legs, and optionally report progress."""
         self.reopen_if_changed()
 
         pending = self.fetch_rows(
@@ -1131,49 +865,35 @@ class BetAssistant(BaseStorageManager):
                 progress_callback(0, 0, "")
             return ValidationReport(checked=0, settled=[], live=[], errors=0)
 
-        def _fetch_url(url: str) -> tuple[str, str | None]:
-            """Fetch URL and return (url, html or None). Called from worker thread."""
+        def _fetch_match_data(url: str) -> tuple[str, LiveMatchData | None]:
+            """Retrieve provider data for one match in a worker thread."""
             if cancel_event and cancel_event.is_set():
                 return url, None
-            last_error: Exception | None = None
-            try:
-                for stealthy_headers in (False, True):
-                    if cancel_event and cancel_event.is_set():
-                        return url, None
-                    try:
-                        html = fetch(url, stealthy_headers=stealthy_headers)
-                        if not is_blocked(html):
-                            return url, html
-                    except Exception as exc:
-                        last_error = exc
-                if last_error:
-                    raise last_error
-                raise RuntimeError(f"Fast scrape remained blocked for {url}")
-            except Exception as exc:
-                logger.error(f"[BetAssistant] scrape failure on {url}: {exc}")
-                return url, None
+            provider = self._live_data_provider
+            if provider is None:
+                raise RuntimeError("A live_data_provider is required to validate match results")
+            picks = list(dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url]))
+            data = provider(url, picks, timeout=LIVE_DATA_TIMEOUT_SECONDS)
+            return url, data
 
         max_concurrency = 10
         completed = 0
         progress_lock = Lock()
-        active_urls: list[str] = []
 
         def _report_progress(current_url: str = "") -> None:
             if not progress_callback:
                 return
             with progress_lock:
-                active_url = active_urls[0] if active_urls else current_url
-                leg_rows = url_to_legs.get(active_url)
+                leg_rows = url_to_legs.get(current_url)
                 current_match = leg_rows[0][3] if leg_rows else ""
                 checked_so_far = completed
             progress_callback(checked_so_far, checked, current_match)
 
         executor = ThreadPoolExecutor(max_workers=max_concurrency)
-        futures: dict[Future[tuple[str, str | None]], str] = {}
+        futures: dict[Future[tuple[str, LiveMatchData | None]], str] = {}
         next_url = 0
         cancelled = False
-        # Collect results from worker threads to apply in main thread
-        pending_results: list[tuple[str, str]] = []  # (url, html)
+        pending_results: list[tuple[str, LiveMatchData | None]] = []
         try:
             _report_progress()
             while next_url < len(urls) and len(futures) < max_concurrency:
@@ -1181,7 +901,7 @@ class BetAssistant(BaseStorageManager):
                     cancelled = True
                     break
                 url = urls[next_url]
-                futures[executor.submit(_fetch_url, url)] = url
+                futures[executor.submit(_fetch_match_data, url)] = url
                 next_url += 1
 
             while futures and not cancelled:
@@ -1195,19 +915,17 @@ class BetAssistant(BaseStorageManager):
                         cancelled = True
                         break
                     try:
-                        url, html = future.result()
-                        if html:
-                            pending_results.append((url, html))
+                        pending_results.append(future.result())
                     except Exception as exc:
                         errors[0] += 1
-                        logger.error(f"[BetAssistant] scrape failure on {url}: {exc}")
+                        logger.error("[BetAssistant] match data lookup failure on %s: %s", url, exc)
 
                     with progress_lock:
                         completed += 1
                     _report_progress(url)
                     if next_url < len(urls) and not (cancel_event and cancel_event.is_set()):
                         next_url_url = urls[next_url]
-                        futures[executor.submit(_fetch_url, next_url_url)] = next_url_url
+                        futures[executor.submit(_fetch_match_data, next_url_url)] = next_url_url
                         next_url += 1
                 cancelled = bool(cancel_event and cancel_event.is_set())
         finally:
@@ -1216,28 +934,29 @@ class BetAssistant(BaseStorageManager):
                     future.cancel()
             executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
 
-        # Process all results in main thread (thread-safe DB access)
-        for url, html in pending_results:
+        for url, live_data in pending_results:
+            if live_data is None:
+                continue
             try:
-                base_info = _parse_match_result_html(html, url)
-                live_odds = {}
-                hostname = urlparse(url).hostname or ""
-                if base_info.status == MatchStatus.LIVE and (
-                    hostname == "betexplorer.com" or hostname.endswith(".betexplorer.com")
-                ):
-                    picks = list(dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url]))
-                    try:
-                        live_odds = _fetch_betexplorer_live_odds(url, picks)
-                    except Exception as exc:
-                        errors[0] += 1
-                        logger.warning("[BetAssistant] live odds scrape failure on %s: %s", url, exc)
+                if live_data.minute is None:
+                    if not live_data.score:
+                        raise ValueError("provider returned a finished match without a final score")
+                    parse_score(live_data.score)
+                    status = MatchStatus.FT
+                else:
+                    status = MatchStatus.LIVE
+                base_info = MatchResultInfo(
+                    status=status,
+                    score=live_data.score or "",
+                    minute=live_data.minute or "",
+                )
 
                 for leg_id, market, market_type, match_name in url_to_legs[url]:
                     outcome_info = self.process_leg_result(leg_id, base_info, market, market_type, match_name)
                     if not outcome_info:
                         continue
                     if base_info.status == MatchStatus.LIVE:
-                        outcome_info.live_odds = live_odds.get((market, market_type))
+                        outcome_info.live_odds = live_data.live_odds.get((market, market_type))
 
                     if base_info.status == MatchStatus.FT and outcome_info.outcome in (
                         Outcome.WON,
@@ -1250,7 +969,7 @@ class BetAssistant(BaseStorageManager):
 
             except Exception as e:
                 errors[0] += 1
-                logger.error(f"[BetAssistant] parse error on {url}: {e}")
+                logger.error("[BetAssistant] match data processing failure on %s: %s", url, e)
 
         return ValidationReport(
             checked=checked,

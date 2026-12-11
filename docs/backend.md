@@ -354,7 +354,7 @@ async def websocket_endpoint(websocket: WebSocket):
 1. Match data management (loading, filtering, refresh)
 2. Slip building (preview, auto-exclude, generation)
 3. Slip persistence (save, retrieve, delete)
-4. Validation (scrape results, settle legs)
+4. Validation (retrieve provider results, settle legs)
 5. Service orchestration (3 TickerServices)
 6. WebSocket broadcasting
 7. Analytics calculations
@@ -684,10 +684,10 @@ CRAWLER_KEYS:
     class: "ForebetFinder"
     contributes_odds: true
     max_concurrency: 1
-  # ... 18+ finders
+  # ... 16+ finders
 
 RUNNER_SETS:
-  actions: [vitibet, scorepredictor, predictz, soccervista, ...]
+  actions: [vitibet, scorepredictor, predictz, ...]
   local: [whoscored, forebet, footballbettingtips]
   all: [all keys]
   test: [legitpredict]

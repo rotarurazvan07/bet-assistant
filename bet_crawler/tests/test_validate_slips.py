@@ -50,7 +50,11 @@ def run_stage(monkeypatch, report):
 class TestValidateSlipsP0:
     def test_delegates_to_bet_assistant_and_closes(self, monkeypatch) -> None:
         inst, fake_cls = run_stage(monkeypatch, make_report())
-        fake_cls.assert_called_once_with("slips.db", ZoneInfo("UTC"))
+        fake_cls.assert_called_once_with(
+            "slips.db",
+            ZoneInfo("UTC"),
+            live_data_provider=vs_mod.fetch_betexplorer_live_data,
+        )
         inst.validate_slips.assert_called_once_with()
         inst.close.assert_called_once()
 

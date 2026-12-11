@@ -9,7 +9,7 @@ accessor. No I/O, no database, no scraping.
 Public surface
 ──────────────
   CandidateLeg        — raw candidate pick before selection
-  MatchResultInfo     — parsed HTML scrape result
+  MatchResultInfo     — normalized provider match result
   LegOutcomeInfo      — evaluation record after settling
   BetLeg              — stored leg record with ID and status
   BetSlip             — stored slip aggregate with nested legs
@@ -80,7 +80,7 @@ class CandidateLeg:
 @dataclass
 class MatchResultInfo:
     """
-    Standardized representation of a parsed live or full-time match result.
+    Standardized representation of a provider-supplied match result.
     """
 
     status: MatchStatus

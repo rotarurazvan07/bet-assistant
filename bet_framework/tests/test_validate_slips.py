@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 from datetime import datetime
 from threading import Event, Thread
 from unittest.mock import patch
@@ -6,121 +5,23 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from bet_framework.BetAssistant import BetAssistant, _parse_betexplorer_live_odds, _parse_match_result_html
+from bet_framework.BetAssistant import BetAssistant
 from bet_framework.core.Slip import CandidateLeg
-from bet_framework.markets.enums import MarketKey, MarketType, MatchStatus, Outcome
-
-# ── Mock Data ────────────────────────────────────────────────────────────────
-
-SCORE_DIV = '<div class="text-base font-bold min-sm:text-xl text-center">2:1</div>'
-STATUS_FINISHED = '<div id="status-container">FT</div>'
-STATUS_LIVE = '<div id="status-container">LIVE 65\'</div>'
-PARENT_DIV = '<div><div class="text-base font-bold min-sm:text-xl text-center">1:1</div><div>65\'</div></div>'
-
+from bet_framework.core.live_data import LiveMatchData
+from bet_framework.markets.enums import MarketKey, MarketType, Outcome
 
 @pytest.fixture
 def ba(tmp_path):
-    assistant = BetAssistant(str(tmp_path / "validate.db"), tz=ZoneInfo("UTC"))
+    def finished_provider(url, picks, *, timeout):
+        return LiveMatchData(score="2:1", minute=None, live_odds={})
+
+    assistant = BetAssistant(
+        str(tmp_path / "validate.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=finished_provider,
+    )
     yield assistant
     assistant.close()
-
-
-# ── Tests for _parse_match_result_html ──────────────────────────────────────
-
-
-def test_parse_normal_finished() -> None:
-    """Verify FT result parsing with downloaded HTML."""
-    html = f"<html><body>{SCORE_DIV}{STATUS_FINISHED}</body></html>"
-    res = _parse_match_result_html(html, "http://test.url")
-    assert res.status == MatchStatus.FT
-    assert res.score == "2:1"
-
-
-def test_parse_future_match_ignores_stats() -> None:
-    """Verify that a future match (no status) ignores random X:Y patterns on the page."""
-    html = '<html><body><span class="random-stat">4:3</span><div class="footer">Kickoff 20:00</div></body></html>'
-    res = _parse_match_result_html(html, "http://test.future")
-    assert res.status == MatchStatus.PENDING
-    assert res.score == ""  # Should NOT pick up the 4:3
-
-
-def test_parse_fuzzy_fallback() -> None:
-    """Verify that score is found via fuzzy regex if class structure changes."""
-    html = '<html><body><span class="random-new-class">3:2</span><div id="status-container">FT</div></body></html>'
-    res = _parse_match_result_html(html, "http://test.url")
-    assert res.status == MatchStatus.FT
-    assert res.score == "3:2"
-
-
-def test_parse_live() -> None:
-    """Verify LIVE result parsing."""
-    html = f"<html><body>{SCORE_DIV}{STATUS_LIVE}</body></html>"
-    res = _parse_match_result_html(html, "http://test.url")
-    assert res.status == MatchStatus.LIVE
-    assert res.score == "2:1"
-
-
-@pytest.mark.parametrize(
-    ("html", "status", "score", "minute"),
-    [
-        (
-            '<p id="js-score" title="0:2">0:2</p><h2 id="js-eventstage">Half-time</h2>',
-            MatchStatus.LIVE,
-            "0:2",
-            "HT",
-        ),
-        (
-            '<p id="js-score" title="0:2, 0:1">0:3</p><h2 id="js-eventstage">34<span>\'</span></h2>',
-            MatchStatus.LIVE,
-            "0:3",
-            "34'",
-        ),
-        (
-            '<p id="js-score"><span>:</span></p>',
-            MatchStatus.PENDING,
-            "",
-            "",
-        ),
-        (
-            '<div id="js-partial">(0:0, 1:0)</div>',
-            MatchStatus.FT,
-            "1:0",
-            "",
-        ),
-    ],
-)
-def test_parse_betexplorer_match_states(html: str, status: MatchStatus, score: str, minute: str) -> None:
-    result = _parse_match_result_html(f"<html><body>{html}</body></html>", "https://www.betexplorer.com/match/1/")
-    assert result.status == status
-    assert result.score == score
-    assert result.minute == minute
-
-
-def test_parse_betexplorer_live_odds_for_selected_pick() -> None:
-    result_odds = '<div class="oddsComparisonAll__average_text">2.25</div><div class="oddsComparisonAll__average_text">3.10</div><div class="oddsComparisonAll__average_text">3.60</div>'
-    assert _parse_betexplorer_live_odds(result_odds, MarketKey.AWAY, MarketType.RESULT) == 3.6
-
-    live_btts_odds = """
-        <div id="odds-content-btts">
-            <div class="oddsComparison__liveOdds_row">
-                <div class="oddsComparison__liveOdds_odd">2.30</div>
-                <div class="oddsComparison__liveOdds_odd">1.56</div>
-            </div>
-            <div class="oddsComparison__liveOdds_row">
-                <div class="oddsComparison__liveOdds_odd">2.38</div>
-                <div class="oddsComparison__liveOdds_odd">1.49</div>
-            </div>
-        </div>
-    """
-    assert _parse_betexplorer_live_odds(live_btts_odds, MarketKey.BTTS_YES, MarketType.BTTS) == 2.34
-
-    over_under_odds = (
-        '<div data-all-handicap="2.50">'
-        '<div class="oddsComparisonAll__average_text" data-odd="1.85">over</div>'
-        '<div class="oddsComparisonAll__average_text" data-odd="1.95">under</div>'
-        "</div>"
-    )
-    assert _parse_betexplorer_live_odds(over_under_odds, MarketKey.UNDER_25, MarketType.OVER_UNDER_25) == 1.95
 
 
 # ── Tests for validate_slips ───────────────────────────────────────────────
@@ -143,94 +44,150 @@ def test_validate_slips_integration(ba) -> None:
     ]
     ba.save_slip("test_profile", legs)
 
-    # 2. Fake the shared fetcher while exercising the validation callback.
-    html = f"<html><body>{SCORE_DIV}{STATUS_FINISHED}</body></html>"
-
     progress = []
-    with (
-        patch("bet_framework.BetAssistant.fetch", return_value=html),
-        patch("bet_framework.BetAssistant.is_blocked", return_value=False),
-    ):
-        report = ba.validate_slips(
-            progress_callback=lambda checked, total, current: progress.append((checked, total, current)),
+    report = ba.validate_slips(
+        progress_callback=lambda checked, total, current: progress.append((checked, total, current)),
+    )
+
+    assert report.checked == 1
+    assert len(report.settled) == 1
+    assert report.settled[0].outcome == Outcome.WON
+    assert progress[0] == (0, 1, "")
+    assert progress[-1] == (1, 1, "A vs B")
+
+    rows = ba.fetch_rows("SELECT status FROM legs")
+    assert rows[0]["status"] == Outcome.WON
+
+
+@pytest.mark.parametrize("endpoint_times_out", [False, True])
+def test_validate_slips_returns_live_odds_from_provider(tmp_path, endpoint_times_out: bool) -> None:
+    provider_calls = []
+
+    def live_data_provider(url, picks, *, timeout):
+        provider_calls.append((url, picks, timeout))
+        if endpoint_times_out:
+            raise TimeoutError("live-results request timed out")
+        return LiveMatchData(
+            score="1:0",
+            minute="36'",
+            live_odds={(MarketKey.BTTS_YES, MarketType.BTTS): 2.35},
         )
 
-        assert report.checked == 1
-        assert len(report.settled) == 1
-        assert report.settled[0].outcome == Outcome.WON
-        assert progress[0] == (0, 1, "")
-        assert progress[-1] == (1, 1, "A vs B")
-
-        # Verify DB updated
-        rows = ba.fetch_rows("SELECT status FROM legs")
-        assert rows[0]["status"] == Outcome.WON
-
-
-def test_validate_slips_returns_betexplorer_live_odds(ba) -> None:
+    ba = BetAssistant(
+        str(tmp_path / "validate-live.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=live_data_provider,
+    )
     leg = CandidateLeg(
         match_name="A vs B",
         datetime=datetime.now(),
         market=MarketKey.BTTS_YES,
         market_type=MarketType.BTTS,
         odds=1.5,
-        result_url="https://www.betexplorer.com/match/1/",
+        result_url="https://scores.example/football/auxerre-toulouse/Uk44Jhpn/",
+        consensus=80.0,
+        sources=3,
+    )
+    try:
+        ba.save_slip("test", [leg])
+        report = ba.validate_slips()
+
+        assert len(report.live) == (0 if endpoint_times_out else 1)
+        if not endpoint_times_out:
+            assert report.live[0].score == "1:0"
+            assert report.live[0].minute == "36'"
+            assert report.live[0].live_odds == 2.35
+        assert len(provider_calls) == 1
+        url, picks, timeout = provider_calls[0]
+        assert url == leg.result_url
+        assert picks == [(MarketKey.BTTS_YES, MarketType.BTTS)]
+        assert 0 < timeout <= 8
+        assert report.errors == int(endpoint_times_out)
+        rows = ba.fetch_rows("SELECT status, final_score FROM legs")
+        assert rows[0]["status"] == (Outcome.PENDING if endpoint_times_out else Outcome.LIVE)
+        assert rows[0]["final_score"] == (None if endpoint_times_out else "1:0")
+    finally:
+        ba.close()
+
+
+def test_validate_slips_treats_provider_result_without_minute_as_final(tmp_path) -> None:
+    provider_calls = []
+
+    def provider(url, picks, *, timeout):
+        provider_calls.append(url)
+        return LiveMatchData(score="2:0", minute=None, live_odds={})
+
+    ba = BetAssistant(
+        str(tmp_path / "validate-finished.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=provider,
+    )
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        odds=1.5,
+        result_url="https://scores.example/finished-match",
+        consensus=80.0,
+        sources=3,
+    )
+    try:
+        ba.save_slip("test", [leg])
+        report = ba.validate_slips()
+
+        assert provider_calls == [leg.result_url]
+        assert len(report.settled) == 1
+        assert report.settled[0].outcome == Outcome.WON
+        assert report.settled[0].score == "2:0"
+    finally:
+        ba.close()
+
+
+def test_validate_slips_keeps_unavailable_provider_result_pending(ba) -> None:
+    ba._live_data_provider = lambda url, picks, *, timeout: None
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        odds=1.5,
+        result_url="https://scores.example/upcoming-match",
         consensus=80.0,
         sources=3,
     )
     ba.save_slip("test", [leg])
-    live_html = '<p id="js-score" title="1:0">1:0</p><h2 id="js-eventstage">34<span>\'</span></h2>'
 
-    class FakeLiveOddsSession:
-        def __init__(self) -> None:
-            self.page = self
-            self.clicks = []
+    report = ba.validate_slips()
 
-        def fetch(self, url: str, **kwargs) -> None:
-            return None
+    assert report.errors == 0
+    assert report.live == []
+    assert report.settled == []
+    assert ba.fetch_rows("SELECT status FROM legs")[0]["status"] == Outcome.PENDING
 
-        def wait_for_selector(self, selector: str, **kwargs) -> None:
-            return None
 
-        def wait_for_function(self, expression: str, **kwargs) -> None:
-            return None
+def test_validate_slips_reports_missing_provider(tmp_path) -> None:
+    ba = BetAssistant(str(tmp_path / "validate-no-provider.db"), tz=ZoneInfo("UTC"))
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        odds=1.5,
+        result_url="https://scores.example/match",
+        consensus=80.0,
+        sources=3,
+    )
+    try:
+        ba.save_slip("test", [leg])
 
-        def click(self, selector: str, **kwargs) -> bool:
-            self.clicks.append(selector)
-            return True
-
-        def content(self) -> str:
-            if any('data-live-bet-type="btts"' in selector for selector in self.clicks):
-                return (
-                    '<div id="odds-content-btts">'
-                    '<div class="oddsComparison__liveOdds_row">'
-                    '<div class="oddsComparison__liveOdds_odd">2.30</div>'
-                    '<div class="oddsComparison__liveOdds_odd">1.56</div>'
-                    "</div>"
-                    '<div class="oddsComparison__liveOdds_row">'
-                    '<div class="oddsComparison__liveOdds_odd">2.40</div>'
-                    '<div class="oddsComparison__liveOdds_odd">1.50</div>'
-                    "</div></div>"
-                )
-            return ""
-
-    fake_session = FakeLiveOddsSession()
-
-    @contextmanager
-    def fake_browser(**kwargs):
-        yield fake_session
-
-    with (
-        patch("bet_framework.BetAssistant.fetch", return_value=live_html),
-        patch("bet_framework.BetAssistant.is_blocked", return_value=False),
-        patch("bet_framework.BetAssistant.browser", side_effect=fake_browser),
-    ):
         report = ba.validate_slips()
 
-    assert len(report.live) == 1
-    assert report.live[0].score == "1:0"
-    assert report.live[0].minute == "34'"
-    assert report.live[0].live_odds == 2.35
-    assert any('data-live-bet-type="btts"' in selector for selector in fake_session.clicks)
+        assert report.checked == 1
+        assert report.errors == 1
+        assert ba.fetch_rows("SELECT status FROM legs")[0]["status"] == Outcome.PENDING
+    finally:
+        ba.close()
 
 
 def test_validate_slips_skips_processed(ba) -> None:
@@ -259,6 +216,13 @@ def test_validate_slips_skips_processed(ba) -> None:
 
 def test_validate_slips_checks_unique_urls_and_remaining_legs_in_lost_slips(ba) -> None:
     """Check each match URL once and continue settling pending legs after a slip loses."""
+    provider_calls = []
+
+    def provider(url, picks, *, timeout):
+        provider_calls.append(url)
+        return LiveMatchData(score="2:1", minute=None, live_odds={})
+
+    ba._live_data_provider = provider
     active_leg = CandidateLeg(
         match_name="A vs B",
         datetime=datetime.now(),
@@ -297,19 +261,14 @@ def test_validate_slips_checks_unique_urls_and_remaining_legs_in_lost_slips(ba) 
         Outcome.LOST,
     )
 
-    html = f"<html><body>{SCORE_DIV}{STATUS_FINISHED}</body></html>"
     progress = []
-    with (
-        patch("bet_framework.BetAssistant.fetch", return_value=html) as mock_fetch,
-        patch("bet_framework.BetAssistant.is_blocked", return_value=False),
-    ):
-        report = ba.validate_slips(
-            progress_callback=lambda checked, total, current: progress.append((checked, total, current)),
-        )
+    report = ba.validate_slips(
+        progress_callback=lambda checked, total, current: progress.append((checked, total, current)),
+    )
 
     assert report.checked == 2
     assert len(report.settled) == 3
-    assert {call.args[0] for call in mock_fetch.call_args_list} == {
+    assert set(provider_calls) == {
         "http://active-match",
         "http://remaining-match",
     }
@@ -340,19 +299,19 @@ def test_validate_slips_reports_progress_and_honors_cancel(ba) -> None:
     cancel_event = Event()
     cancel_event.set()
 
-    with patch("bet_framework.BetAssistant.fetch") as mock_fetch:
+    with patch.object(ba, "_live_data_provider") as mock_provider:
         report = ba.validate_slips(
             progress_callback=lambda checked, total, current: progress.append((checked, total, current)),
             cancel_event=cancel_event,
         )
-        mock_fetch.assert_not_called()
+        mock_provider.assert_not_called()
 
     assert report.cancelled is True
     assert progress[0] == (0, 1, "")
     assert ba.fetch_rows("SELECT status FROM legs")[0]["status"] == Outcome.PENDING
 
 
-def test_validate_slips_returns_promptly_when_cancelled_during_fetch(ba) -> None:
+def test_validate_slips_returns_promptly_when_cancelled_during_provider_call(ba) -> None:
     leg = CandidateLeg(
         match_name="A vs B",
         datetime=datetime.now(),
@@ -364,34 +323,31 @@ def test_validate_slips_returns_promptly_when_cancelled_during_fetch(ba) -> None
         sources=3,
     )
     ba.save_slip("test", [leg])
-    fetch_started = Event()
-    release_fetch = Event()
-    fetch_finished = Event()
+    provider_started = Event()
+    release_provider = Event()
+    provider_finished = Event()
     cancel_event = Event()
     reports = []
 
-    def slow_fetch(*args, **kwargs) -> str:
-        fetch_started.set()
+    def slow_provider(url, picks, *, timeout):
+        provider_started.set()
         try:
-            release_fetch.wait(timeout=3)
-            return f"<html><body>{SCORE_DIV}{STATUS_FINISHED}</body></html>"
+            release_provider.wait(timeout=3)
+            return LiveMatchData(score="2:1", minute=None, live_odds={})
         finally:
-            fetch_finished.set()
+            provider_finished.set()
 
-    with (
-        patch("bet_framework.BetAssistant.fetch", side_effect=slow_fetch),
-        patch("bet_framework.BetAssistant.is_blocked", return_value=False),
-    ):
-        worker = Thread(
-            target=lambda: reports.append(ba.validate_slips(cancel_event=cancel_event)),
-        )
-        worker.start()
-        assert fetch_started.wait(timeout=2)
-        cancel_event.set()
-        worker.join(timeout=1)
-        release_fetch.set()
-        worker.join(timeout=2)
-        assert fetch_finished.wait(timeout=2)
+    ba._live_data_provider = slow_provider
+    worker = Thread(
+        target=lambda: reports.append(ba.validate_slips(cancel_event=cancel_event)),
+    )
+    worker.start()
+    assert provider_started.wait(timeout=2)
+    cancel_event.set()
+    worker.join(timeout=1)
+    release_provider.set()
+    worker.join(timeout=2)
+    assert provider_finished.wait(timeout=2)
 
     assert not worker.is_alive()
     assert reports[0].cancelled is True

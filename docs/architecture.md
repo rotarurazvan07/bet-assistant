@@ -20,16 +20,15 @@ graph TB
     subgraph "External Data Sources"
         DS1[WhoScored]
         DS2[Forebet]
-        DS3[SoccerVista]
-        DS4[Vitibet]
-        DS5[ScorePredictor]
-        DS6[Predictz]
-        DS7[WinDrawWin]
-        DS8[OneMillionPredictions]
-        DS9[xGScore]
-        DS10[EaglePredict]
-        DS11[LegitPredict]
-        DS12[... 6 more sources]
+        DS3[Vitibet]
+        DS4[ScorePredictor]
+        DS5[Predictz]
+        DS6[WinDrawWin]
+        DS7[OneMillionPredictions]
+        DS8[xGScore]
+        DS9[EaglePredict]
+        DS10[LegitPredict]
+        DS11[... 6 more sources]
     end
 
     subgraph "Crawler Pipeline (GitHub Actions)"
@@ -86,7 +85,6 @@ graph TB
     DS9 --> PS
     DS10 --> PS
     DS11 --> PS
-    DS12 --> PS
     
     PS --> SC
     SC --> MR    MR --> MDB
@@ -130,20 +128,19 @@ sequenceDiagram
     participant UI as React Frontend
     
     GH->>PS: Trigger (cron 0 */1 * * *)
-    PS->>PS: Collect URLs from 18+ finders
+    PS->>PS: Collect URLs from 16+ finders
     PS->>SC: Split into chunks (max 100 URLs)
     par Parallel Scraping
         SC->>DS1: Scrape WhoScored
         SC->>DS2: Scrape Forebet
-        SC->>DS3: Scrape SoccerVista
-        SC->>DS4: Scrape Vitibet
-        SC->>DS5: Scrape ScorePredictor
-        SC->>DS6: Scrape Predictz
-        SC->>DS7: Scrape WinDrawWin
-        SC->>DS8: Scrape 1M Predictions
-        SC->>DS9: Scrape xGScore
-        SC->>DS10: Scrape EaglePredict
-        SC->>DS11: Scrape LegitPredict
+        SC->>DS3: Scrape Vitibet
+        SC->>DS4: Scrape ScorePredictor
+        SC->>DS5: Scrape Predictz
+        SC->>DS6: Scrape WinDrawWin
+        SC->>DS7: Scrape 1M Predictions
+        SC->>DS8: Scrape xGScore
+        SC->>DS9: Scrape EaglePredict
+        SC->>DS10: Scrape LegitPredict
     end
     SC->>MR: Chunk DBs (actions-1.db, local-1.db, etc.)
     MR->>MR: Fuzzy deduplication (home/away/datetime)    MR->>MDB: Write final_matches.db
@@ -424,15 +421,13 @@ graph TD
     Crawl[crawl.py
     CLI entry + CrawlerFactory]
     
-    Finders[Finders/ 18+ classes]
+    Finders[Finders/ 16+ classes]
     BF[BaseMatchFinder
     Abstract base + datetime norm + skip patterns]
     WS[WhoScoredFinder
     Browser + JSON parsing]
     FB[ForebetFinder
     STEALTH mode + 100+ leagues]
-    SV[SoccerVistaFinder
-    Per league + per match]
     VT[VitibetFinder]
     SP[ScorePredictorFinder]
     PZ[PredictzFinder]
@@ -473,7 +468,6 @@ graph TD
     Finders --> BF
     Finders --> WS
     Finders --> FB
-    Finders --> SV
     Finders --> VT
     Finders --> SP
     Finders --> PZ

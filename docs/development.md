@@ -315,7 +315,7 @@ python -m pytest bet_framework/tests/ --cov=bet_framework --cov=bet_dashboard.ba
 ```
 bet_crawler/
 ├── crawl.py             # CLI entry + CrawlerFactory
-├── finders/             # 18+ source-specific finders
+├── finders/             # 16+ source-specific finders
 │   ├── BaseMatchFinder.py
 │   ├── WhoScoredFinder.py
 │   ├── ForebetFinder.py

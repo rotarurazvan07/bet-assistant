@@ -28,7 +28,7 @@ A powerful, 24/7 automated betting intelligence platform. **Bet Assistant** craw
 
 ## 🚀 Key Features
 
-*   **Multi-Source Aggregation**: 18+ intelligent crawlers for WhoScored, Forebet, SoccerVista, Vitibet, ScorePredictor, Predictz, WinDrawWin, OneMillionPredictions, xGScore, EaglePredict, LegitPredict, and more
+*   **Multi-Source Aggregation**: 16+ intelligent crawlers for WhoScored, Forebet, Vitibet, ScorePredictor, Predictz, WinDrawWin, OneMillionPredictions, xGScore, EaglePredict, LegitPredict, and more
 *   **Consensus Engine**: Calculates betting "Consensus" based on agreement across providers with source-weighted Bayesian shrinkage
 *   **Smart Slip Builder**: Dynamic generator that builds slips based on configurable risk profiles (Low, Medium, High, Value Hunter)
 *   **Real-time Analytics**: Track success rate, market accuracy, ROI, Sharpe ratio, Kelly criterion, and drawdown over time
@@ -414,7 +414,7 @@ f.get_matches(urls[:3])
 bet-assistant/
 ├── bet_crawler/              # CLI crawler module
 │   ├── crawl.py              # Main entry point with all modes
-│   ├── finders/              # 18+ source-specific crawlers
+│   ├── finders/              # 16+ source-specific crawlers
 │   │   ├── BaseMatchFinder.py
 │   │   ├── WhoScoredFinder.py
 │   │   ├── ForebetFinder.py
@@ -583,7 +583,7 @@ Common issues:
 
 1.  Confirm `result_url` is stored: `sqlite3 workspace/data/slips.db "SELECT result_url FROM legs LIMIT 3;"`
 2.  Test scraping URL manually: `curl -s "https://example.com/match" | grep -i "score\|status"`
-3.  Check parser in `_parse_match_result_html()` (BetAssistant.py) for source's HTML structure
+3.  Check the injected result provider for source support and match-state data
 
 ---
 
