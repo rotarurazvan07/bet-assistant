@@ -204,6 +204,7 @@ synonyms:
   "nottm forest": "nottingham forest"
   "newcastle": "newcastle united"
   "west brom": "west bromwich albion"
+  "west bromwich": "west bromwich albion"
   "brighton": "brighton hove albion"
   "leicester": "leicester city"
   "bournemouth": "afc bournemouth"
@@ -218,6 +219,7 @@ synonyms:
   "atl. madrid": "atletico madrid"
   "athletic": "athletic bilbao"
   "ath bilbao": "athletic bilbao"
+  "athletic club": "athletic bilbao"
   "betis": "real betis"
   "sociedad": "real sociedad"
   "vallecano": "rayo vallecano"
@@ -340,11 +342,14 @@ synonyms:
   "amed sk": "amedspor"
   "amed sportif": "amedspor"
   "gaziantep": "gaziantep fk"
+  "rizespor": "caykur rizespor"
 
   # ── Austrian clubs ────────────────────────────────────────────────────────
   "rb salzburg": "red bull salzburg"
   "fc salzburg": "red bull salzburg"
   "salzburg": "red bull salzburg"
+  "lask linz": "lask"
+  "austria wien": "austria vienna"
   "rapid vienna": "rapid wien"
   "a. lustenau": "austria lustenau"
   "wsg tirol": "wsg wattens"
@@ -364,6 +369,7 @@ synonyms:
   "ham-kam": "hamkam"
   "aab": "aalborg"
   "bodø/glimt": "bodo glimt"
+  "sarpsborg 08": "sarpsborg"
 
   # ── Croatian clubs ────────────────────────────────────────────────────────
   "dinamo zagreb": "gnk dinamo zagreb"
