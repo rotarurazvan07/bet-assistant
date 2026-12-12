@@ -19,6 +19,7 @@ from tests.logic_test_helpers import (
     seed_slip,
 )
 
+from bet_crawler.live_data_provider import fetch_betexplorer_live_data
 from bet_framework.core.Slip import BetSlipConfig, LegOutcomeInfo
 
 
@@ -317,6 +318,7 @@ class TestAppLogicSlipOperations:
 
     def test_validate_slips_delegates_and_returns_report(self, app_env) -> None:
         """[P1] validate_slips delegates to BetAssistant and returns its report."""
+        assert app_env.app._assistant._live_data_provider is fetch_betexplorer_live_data
         report = app_env.app.validate_slips()
         assert report.checked == 0  # empty slips DB → nothing to validate
         assert report.live == []
@@ -369,7 +371,7 @@ class TestAppLogicSlipOperations:
             settled=[],
             errors=0,
             cancelled=False,
-            live=[LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23")],
+            live=[LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23", live_odds=2.4)],
         )
 
         def fake_validate(**kwargs):
@@ -380,7 +382,7 @@ class TestAppLogicSlipOperations:
         assert result is report
         payload = next(item for item in broadcast_capture if item["event"] == "slips_updated")
         assert payload["event"] == "slips_updated"
-        assert payload["live_data"] == {"M 1": {"score": "1:0", "minute": "23"}}
+        assert payload["live_data"] == {"M 1": {"score": "1:0", "minute": "23", "live_odds": 2.4}}
         assert broadcast_capture[-1] == {
             "event": "validation_completed",
             "job_id": broadcast_capture[-1]["job_id"],

@@ -71,7 +71,10 @@ export default function Slips({
         return 'net_profit_desc';
     });
     const [localLiveData, setLocalLiveData] = useState<LiveData>({});
-    const liveData = externalLiveData ?? localLiveData;
+    const liveData: LiveData = { ...localLiveData };
+    Object.entries(externalLiveData ?? {}).forEach(([matchName, details]) => {
+        liveData[matchName] = { ...liveData[matchName], ...details };
+    });
     const [loading, setLoading] = useState(false);
     const [loadMoreError, setLoadMoreError] = useState(false);
     const loadingMoreRef = useRef(false);
@@ -177,16 +180,17 @@ export default function Slips({
                 ? { ...d, slips: [...previous.slips, ...d.slips], profiles: previous.profiles }
                 : d);
             // Update local live data from the slip legs that have live status
-            const ld: LiveData = {};
-            d.slips.forEach(slip => {
-                slip.legs.forEach(leg => {
-                    if (leg.status === 'Live' && leg.match_name) {
-                        // Initialize with empty live data, will be updated by validation
-                        ld[leg.match_name] = { score: '', minute: '' };
-                    }
+            setLocalLiveData(previous => {
+                const ld: LiveData = {};
+                d.slips.forEach(slip => {
+                    slip.legs.forEach(leg => {
+                        if (leg.status === 'Live' && leg.match_name) {
+                            ld[leg.match_name] = previous[leg.match_name] ?? { score: '', minute: '' };
+                        }
+                    });
                 });
+                return append ? { ...previous, ...ld } : ld;
             });
-            setLocalLiveData(previous => append ? { ...previous, ...ld } : ld);
         } catch (error) {
             if (requestId !== requestIdRef.current) return;
             console.error('Failed to fetch slips:', error);
@@ -248,6 +252,7 @@ export default function Slips({
                 ld[item.match_name] = {
                     score: item.score,
                     minute: item.minute,
+                    live_odds: item.live_odds,
                 };
             });
             setLocalLiveData(ld);

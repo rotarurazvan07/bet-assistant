@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Bet Assistant crawler is a **Python ETL pipeline** built on **scrape-kit** that aggregates match predictions from 18+ betting sources, calculates consensus percentages, and stores data in SQLite with embedded odds history.
+The Bet Assistant crawler is a **Python ETL pipeline** built on **scrape-kit** that aggregates match predictions from 16+ betting sources, calculates consensus percentages, and stores data in SQLite with embedded odds history.
 
 **Tech Stack**:
 - Python 3.14
@@ -18,10 +18,9 @@ The Bet Assistant crawler is a **Python ETL pipeline** built on **scrape-kit** t
 
 ```mermaid
 graph TD
-    subgraph "Data Sources (18+)"
+    subgraph "Data Sources (16+)"
         WS[WhoScored]
         FB[Forebet]
-        SV[SoccerVista]
         VT[Vitibet]
         SP[ScorePredictor]
         PZ[Predictz]
@@ -56,7 +55,6 @@ graph TD
 
     WS --> PS
     FB --> PS
-    SV --> PS
     VT --> PS
     SP --> PS
     PZ --> PS
@@ -138,7 +136,7 @@ For `prepare-scrape`, stderr contains operational logs while stdout is reserved 
 
 ### BaseMatchFinder (`finders/BaseMatchFinder.py`)
 
-**Abstract base class** that all 18+ finders inherit from.
+**Abstract base class** that all 16+ finders inherit from.
 
 **Key Features**:
 - **Timezone normalization**: `TIMEZONE` class attribute (UTC, Asia/Bangkok, Europe/London, etc.)
@@ -200,11 +198,6 @@ class BaseMatchFinder:
 - **Odds**: Yes (1X2 + Over/Under)
 - **Parsing**: HTML table rows with `rcnt` class
 
-#### SoccerVistaFinder (per_league + per_match)
-- **Mode**: Two-phase (league list → match details)
-- **Parsing**: League pages → match detail pages
-- **Odds**: Yes
-
 #### Other Finders
 Each finder implements the three abstract methods with source-specific parsing logic. Common patterns:
 - `browser(solve_cloudflare=True)` for protected sites
@@ -231,10 +224,10 @@ CRAWLER_KEYS:
     class: "ForebetFinder"
     contributes_odds: true
     max_concurrency: 1
-  # ... 18+ finders
+  # ... 16+ finders
 
 RUNNER_SETS:
-  actions: [vitibet, scorepredictor, predictz, soccervista, win_draw_win, one_million_predictions, xg_score, eagle_predict, legit_predict]
+  actions: [vitibet, scorepredictor, predictz, win_draw_win, one_million_predictions, xg_score, eagle_predict, legit_predict]
   local: [whoscored, forebet, football_betting_tips]
   all: [all keys]
   test: [legit_predict]
@@ -547,7 +540,7 @@ f.get_matches(urls[:2])
 
 ### Concurrency
 
-- **Per-finder values** (WhoScored 3, SoccerVista per-league 10, OddsPortal/BetExplorer 5, ...)
+- **Per-finder values** (WhoScored 3, OddsPortal/BetExplorer 5, ...)
 - **Configure**: `max_concurrency` per entry under `CRAWLER_KEYS` in `crawlers_config.yaml`
 
 ### Scraping Modes

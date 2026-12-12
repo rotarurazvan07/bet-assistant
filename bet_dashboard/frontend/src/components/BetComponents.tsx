@@ -312,6 +312,17 @@ export function BetLegRow({ leg, liveData = {} }: BetLegRowProps) {
                                 <span className="font-mono text-[9px] sm:text-[11px] font-bold" style={{ color: 'var(--live)' }}>
                                     {live.minute}
                                 </span>
+                                {typeof live.live_odds === 'number' && Number.isFinite(live.live_odds) && live.live_odds > 0 && (
+                                    <span
+                                        className="flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono"
+                                        style={{ borderColor: 'var(--live)55', background: 'var(--live-bg)', color: 'var(--live)' }}
+                                        role="group"
+                                        aria-label={`Live odds ${live.live_odds.toFixed(2)}`}
+                                    >
+                                        <span className="text-[8px] uppercase tracking-wide">Odds</span>
+                                        <span className="text-[10px] font-bold">{live.live_odds.toFixed(2)}</span>
+                                    </span>
+                                )}
                             </div>
                         )}
                     </div>

@@ -121,7 +121,7 @@ export async function deleteSlip(id: number): Promise<void> {
 
 export async function validateSlips(jobId: string): Promise<{
     checked: number; settled: number; live: number; errors: number;
-    live_data: Array<{ match_name: string; score: string; minute: string }>;
+    live_data: Array<{ match_name: string; score: string; minute: string; live_odds?: number | null }>;
     cancelled?: boolean;
 }> {
     const res = await client.post('/slips/validate', { job_id: jobId });

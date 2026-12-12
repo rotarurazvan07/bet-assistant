@@ -31,6 +31,7 @@ from core.ticker_service import TickerService
 from core.ws import ws_manager
 from scrape_kit import SettingsManager, configure
 
+from bet_crawler.live_data_provider import fetch_betexplorer_live_data
 from bet_framework.BetAssistant import BetAssistant, BetSlipConfig
 from bet_framework.core import leagues
 from bet_framework.core.Slip import CandidateLeg
@@ -157,7 +158,11 @@ class AppLogic:
         ensure_default_profiles(config_path + "/profiles", self._settings)
 
         # Initialize core assistants
-        self._assistant = BetAssistant(slips_db_path, self._local_tz())
+        self._assistant = BetAssistant(
+            slips_db_path,
+            self._local_tz(),
+            live_data_provider=fetch_betexplorer_live_data,
+        )
         self._matches_manager = MatchesManager(matches_db_path)
         self._manual_excluded: set[str] = set()
 
@@ -958,7 +963,7 @@ class AppLogic:
             "checked":  int,
             "settled":  int,
             "errors":   int,
-            "live":     [{"leg_id", "match_name", "score", "minute"}, ...]
+            "live":     [{"leg_id", "match_name", "score", "minute", "live_odds"}, ...]
         }
         """
         result = self._assistant.validate_slips(
@@ -1222,6 +1227,7 @@ class AppLogic:
                 item.match_name: {
                     "score": item.score,
                     "minute": item.minute,
+                    "live_odds": item.live_odds,
                 }
                 for item in result.live
             }

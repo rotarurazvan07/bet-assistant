@@ -248,12 +248,13 @@ describe('slips endpoints', () => {
             body = await request.json();
             return HttpResponse.json({
                 checked: 5, settled: 3, live: 1, errors: 1,
-                live_data: [{ match_name: 'X vs Y', score: '2:0', minute: "71'" }],
+                live_data: [{ match_name: 'X vs Y', score: '2:0', minute: "71'", live_odds: 2.4 }],
             });
         }));
         const result = await validateSlips('job-1');
         expect(result.checked).toBe(5);
         expect(result.live_data[0].minute).toBe("71'");
+        expect(result.live_data[0].live_odds).toBe(2.4);
         expect(body).toEqual({ job_id: 'job-1' });
     });
 

@@ -3,7 +3,7 @@
 
 ## bet-assistant
 
-Automated betting intelligence platform: 18+ crawlers, consensus engine, slip builder, real-time React dashboard. Python 3.14 (FastAPI, scrape-kit), Node 22+ (React 19, TypeScript, Vite, MUI v9), Docker. Planning in `docs/`, specs in `/`.
+Automated betting intelligence platform: 16+ crawlers, consensus engine, slip builder, real-time React dashboard. Python 3.14 (FastAPI, scrape-kit), Node 22+ (React 19, TypeScript, Vite, MUI v9), Docker. Planning in `docs/`, specs in `/`.
 
 ## Policy
 
@@ -15,7 +15,7 @@ Automated betting intelligence platform: 18+ crawlers, consensus engine, slip bu
 ## Where things are
 
 - Crawler CLI (5 modes): `bet_crawler/crawl.py` — `prepare-scrape | scrape | merge | generate-slips | validate-slips`
-- Finders (18+): `bet_crawler/finders/` — each source extends `BaseMatchFinder`
+- Finders (16+): `bet_crawler/finders/` — each source extends `BaseMatchFinder`
 - Pipeline stages: `bet_crawler/crawl_core/` — `prepare_scrape.py`, `scrape.py`, `merge.py`, `generate_slips.py`, `validate_slips.py`
 - Frontend (5 tabs): `bet_dashboard/frontend/src/pages/` — `BettingTips`, `SmartBuilder`, `Slips`, `Analytics`, `Services`
 - Backend (8 routers): `bet_dashboard/backend/routers/` — `matches`, `builder`, `profiles`, `slips`, `analytics`, `services`, `odds_history`, `system`
@@ -54,7 +54,7 @@ Automated betting intelligence platform: 18+ crawlers, consensus engine, slip bu
 - WebSocket fails in production: nginx must proxy `/ws` with `upgrade` headers (see `setup/nginx.conf`)
 - Frontend can't reach backend: verify CORS `allow_origins` in `main.py` includes dev origin; check Vite proxy config
 - Finder returns no URLs: test in isolation (`python -c "from bet_crawler.finders.X import X; f=X(print); print(f.get_matches_urls())"`), check Cloudflare blocks, verify key in `crawl.py:_CRAWLER_KEYS` and enabled in Services tab
-- Validation doesn't update legs: confirm `result_url` stored in legs table, test URL manually, check `_parse_match_result_html()` in `BetAssistant.py` for source's HTML structure
+- Validation doesn't update legs: confirm `result_url` is stored, then check the injected provider in `bet_crawler/live_data_provider.py` and its finder implementation
 - Smart Builder "no matches": lower Consensus Floor (40-50%), lower Min Odds (1.01), check Excluded Matches, verify date filters
 - Docker containers restart: check `docker compose -f setup/compose.yaml logs` — common: port 3002/8000 conflict, `./workspace/` permissions
 

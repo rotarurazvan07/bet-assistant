@@ -143,7 +143,7 @@ export const DEMO_PREVIEW_LEGS = [
         odds_movement_strength: 0.09,
         predictions: [
             makeSourcePrediction({ source: 'forebet', home: 44, draw: 27, away: 29 }),
-            makeSourcePrediction({ source: 'soccervista', home: 40, draw: 25, away: 35 }),
+            makeSourcePrediction({ source: 'predictz', home: 40, draw: 25, away: 35 }),
             makeSourcePrediction({ source: 'betclan', home: 46, draw: 24, away: 30 }),
         ],
     }),

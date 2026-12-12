@@ -278,7 +278,7 @@ class TestValidateSlips:
         fake_app.validate_and_broadcast.return_value = SimpleNamespace(
             checked=5,
             settled=["s1", "s2"],
-            live=[SimpleNamespace(match_name="A - B", score="1:0", minute=33)],
+            live=[SimpleNamespace(match_name="A - B", score="1:0", minute=33, live_odds=2.4)],
             errors=["e1"],
         )
         r = client.post(f"{BASE}/validate")
@@ -288,7 +288,7 @@ class TestValidateSlips:
             "settled": 2,
             "live": 1,
             "errors": ["e1"],
-            "live_data": [{"match_name": "A - B", "score": "1:0", "minute": 33}],
+            "live_data": [{"match_name": "A - B", "score": "1:0", "minute": 33, "live_odds": 2.4}],
         }
 
     def test_validate_accepts_job_id_and_returns_cancelled_state(self, client, fake_app) -> None:

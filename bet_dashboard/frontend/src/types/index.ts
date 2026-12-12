@@ -231,7 +231,7 @@ export interface SlipStats {
     open_exposure?: number;
 }
 
-export type LiveData = Record<string, { score: string; minute: string }>;
+export type LiveData = Record<string, { score: string; minute: string; live_odds?: number | null }>;
 
 // ── Analytics ─────────────────────────────────────────────────────────────────
 
@@ -440,7 +440,7 @@ export interface WsEvent {
     timestamp?: string;
     name?: string;
     enabled?: boolean;
-    live_data?: Record<string, { score: string; minute: string }>;
+    live_data?: LiveData;
     job_id?: string;
     checked?: number;
     total?: number;

@@ -161,6 +161,39 @@ describe('Slips page', () => {
         expect(screen.queryByText(/Live 1/)).not.toBeInTheDocument();
     });
 
+    it('shows verified live odds in the slip card and expanded modal', async () => {
+        const user = userEvent.setup();
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json(makeSlipsPage({
+                slips: [makeSlip({
+                    slip_status: 'Live',
+                    legs: [makeBetLeg({ status: 'Live' })],
+                })],
+            }))),
+            http.post('/api/slips/validate', () => HttpResponse.json({
+                checked: 1,
+                settled: 0,
+                live: 1,
+                errors: 0,
+                live_data: [{
+                    match_name: 'Arsenal vs Chelsea',
+                    score: '1-0',
+                    minute: '67’',
+                    live_odds: 2.35,
+                }],
+            })),
+        );
+
+        renderPage();
+        await screen.findByText('Arsenal vs Chelsea');
+        await user.click(screen.getByRole('button', { name: 'Validate Results' }));
+        expect(await screen.findByRole('group', { name: 'Live odds 2.35' })).toBeInTheDocument();
+
+        await user.click(screen.getByText('1u'));
+        expect(await screen.findByRole('heading', { name: '2026-09-24' })).toBeInTheDocument();
+        expect(screen.getAllByRole('group', { name: 'Live odds 2.35' })).toHaveLength(2);
+    });
+
     it('validates results when crypto.randomUUID is unavailable', async () => {
         const user = userEvent.setup();
         let jobId = '';
