@@ -31,6 +31,22 @@ acronyms:
   "real ": ""
   " real": ""
   "deportivo ": ""
+
+  # Spanish character normalization (fallback layer, mirrors Turkish/Polish/Romanian/Nordic blocks)
+  "í": "i"
+  "Í": "I"
+  "ó": "o"
+  "Ó": "O"
+  "ñ": "n"
+  "Ñ": "N"
+  "ú": "u"
+  "Ú": "U"
+  "á": "a"
+  "Á": "A"
+  "é": "e"
+  "É": "E"
+  "ü": "u"
+  "Ü": "U"
   " deportivo": ""
 
   # ── Central & Eastern Europe (Balkans, Czech, Poland, Russia…) ────────────
@@ -192,6 +208,7 @@ synonyms:
   "leicester": "leicester city"
   "bournemouth": "afc bournemouth"
   "wolverhampton": "wolverhampton wanderers"
+  "bolton": "bolton wanderers"
 
   # ── Spanish clubs ──────────────────────────────────────────────────────────
   "barca": "barcelona"
@@ -210,9 +227,17 @@ synonyms:
   "dortmund": "borussia dortmund"
   "bmg": "borussia monchengladbach"
   "gladbach": "borussia monchengladbach"
+  "borussia m'gladbach": "borussia monchengladbach"
   "rb leipzig": "rasenballsport leipzig"
   "rbl": "rasenballsport leipzig"
   "hertha": "hertha berlin"
+  "hamburger": "hamburger sv"
+  "koln": "fc koln"
+  "cologne": "fc koln"
+  "effzeh": "fc koln"
+  "elversberg": "sv elversberg"
+  "borussia d.": "borussia dortmund"
+  "schalke": "schalke 04"
 
   # ── Italian clubs ──────────────────────────────────────────────────────────
   "inter": "inter milan"
@@ -235,9 +260,12 @@ synonyms:
   "monaco": "as monaco"
   "brestois": "brest"
   "stade brestois 29": "brest"
+  "stade lavallois": "laval"
   "nantes": "fc nantes"
   "rennes": "stade rennais"
   "strasbourg": "rc strasbourg"
+  "estac": "troyes"
+  "estac troyes": "troyes"
 
   # ── Portuguese clubs ───────────────────────────────────────────────────────
   "sporting cp": "sporting lisbon"
@@ -280,11 +308,23 @@ synonyms:
   "oud heverlee": "leuven"
   "oh leuven": "leuven"
   "waasland beveren": "sk beveren"
+  "st. liege": "standard liege"
+  "st liege": "standard liege"
+  "st truidense": "sint truiden"
+  "usg": "union saint gilloise"
+  "rusg": "union saint gilloise"
+  "union st. gilloise": "union saint gilloise"
+  "union st.gilloise": "union saint gilloise"
+  "union saint-gilloise": "union saint gilloise"
+  "essevee": "zulte waregem"
+  "waregem": "zulte waregem"
 
   # ── Scottish clubs ────────────────────────────────────────────────────────
   "celtic": "celtic glasgow"
   "rangers": "rangers glasgow"
   "hearts": "heart of midlothian"
+  "st. mirren": "st mirren"
+  "st. johnstone": "st johnstone"
   "hibs": "hibernian"
   "aberdeen fc": "aberdeen"
 
@@ -295,6 +335,8 @@ synonyms:
   "trabzonspor": "trabzonspor sk"
   "basaksehir": "istanbul basaksehir"
   "kasimpasa": "kasimpasa sk"
+  "erzurum bb": "erzurumspor"
+  "goztepespor": "goztepe"
   "amed sk": "amedspor"
   "amed sportif": "amedspor"
   "gaziantep": "gaziantep fk"
@@ -327,6 +369,13 @@ synonyms:
   "dinamo zagreb": "gnk dinamo zagreb"
   "hajduk": "hajduk split"
 
+  # ── Georgian clubs ────────────────────────────────────────────────────────
+  "saburtalo": "iberia"
+  "iberia 1999": "iberia"
+
+  # ── Serbian clubs ─────────────────────────────────────────────────────────
+  "crvena zvezda": "red star belgrade"
+
   # ── Eastern European clubs ──────────────────────────────────────────────────────
   "dynamo k.": "dynamo kyiv"
 
@@ -345,8 +394,10 @@ synonyms:
   "sj earthquakes": "san jose earthquakes"
   "revolution": "new england revolution"
 
+  # ── Japanese clubs ─────────────────────────────────────────────────────────
+  "machida": "machida zelvia"
+
   # ── South American clubs ───────────────────────────────────────────────────
-  "o'higgins": "ohiggins"
   "guadalajara chivas": "chivas guadalajara"
   "a. italiano": "audax italiano"
 
