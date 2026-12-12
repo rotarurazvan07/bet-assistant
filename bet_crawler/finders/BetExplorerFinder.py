@@ -375,7 +375,8 @@ def fetch_live_match_data(
             "User-Agent": "Mozilla/5.0",
         },
     )
-    with urlopen(request, timeout=timeout) as response:
+    # The input hostname was restricted to BetExplorer before building this HTTPS URL.
+    with urlopen(request, timeout=timeout) as response:  # nosec B310
         payload = json.loads(response.read().decode("utf-8"))
 
     events = payload.get("events") if isinstance(payload, Mapping) else None
@@ -630,7 +631,8 @@ class BetExplorerFinder(BaseMatchFinder):
                 "User-Agent": "Mozilla/5.0",
             },
         )
-        with urlopen(request, timeout=_ODDS_REQUEST_TIMEOUT_SECONDS) as response:
+        # This fixed HTTPS endpoint uses an event ID validated from the match page.
+        with urlopen(request, timeout=_ODDS_REQUEST_TIMEOUT_SECONDS) as response:  # nosec B310
             payload = json.loads(response.read().decode("utf-8"))
         if not isinstance(payload, Mapping):
             raise ValueError("market response is not a JSON object")

@@ -1,8 +1,4 @@
-"""
-
-Discovery patched at fetch; odds flow via FakeBrowserSession.
-Finder max_concurrency set to 1 for deterministic single-thread batch path.
-"""
+"""BetExplorer finder tests with mocked match pages and odds endpoints."""
 
 import datetime as dtmod
 import importlib
