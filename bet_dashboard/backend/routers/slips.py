@@ -11,8 +11,8 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from utils.json_utils import sanitize_floats
 from utils.profile_utils import get_profile_params
 
-from bet_framework.core.Slip import CandidateLeg
 from bet_framework.core.cashout import estimate_cashout, is_live_quote_usable
+from bet_framework.core.Slip import CandidateLeg
 from bet_framework.core.utils import is_valid_url
 from bet_framework.markets.enums import MarketKey, MarketType
 from bet_framework.markets.views import ALLOWED_MARKET_KEYS as ALLOWED_MARKETS
@@ -120,8 +120,7 @@ def _leg_to_dict(leg) -> dict:
         "predictions": leg.predictions,
         "odds_history": getattr(leg, "odds_history", []),
         "live_odds": live_odds
-        if _enum_or_str(leg.status) == "Live"
-        and is_live_quote_usable(live_odds, live_score_changed_at, live_odds_at)
+        if _enum_or_str(leg.status) == "Live" and is_live_quote_usable(live_odds, live_score_changed_at, live_odds_at)
         else None,
     }
 

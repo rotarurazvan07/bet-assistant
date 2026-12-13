@@ -1107,9 +1107,7 @@ class AppLogic:
         # ── New value metrics ────────────────────────────────────────────────
         avg_odds = round(sum(s.total_odds for s in decided) / n_decided, 3) if n_decided else 0.0
         implied_win_rate = round(
-            (sum(1.0 / s.total_odds for s in decided if s.total_odds > 0) / n_decided * 100)
-            if n_decided
-            else 0.0,
+            (sum(1.0 / s.total_odds for s in decided if s.total_odds > 0) / n_decided * 100) if n_decided else 0.0,
             2,
         )
 
@@ -1345,20 +1343,23 @@ class AppLogic:
                 raise ValueError(f"Invalid cash-out threshold for profile '{slip.profile}'")
             if threshold >= 100:
                 continue
-            if estimate_cashout(
-                float(slip.total_odds),
-                float(slip.units),
-                [
-                    {
-                        "status": self._get_status_value(leg.status),
-                        "odds": leg.odds,
-                        "live_odds": leg.live_odds,
-                        "live_odds_at": leg.live_odds_at,
-                        "live_score_changed_at": leg.live_score_changed_at,
-                    }
-                    for leg in slip.legs
-                ],
-            ) is None:
+            if (
+                estimate_cashout(
+                    float(slip.total_odds),
+                    float(slip.units),
+                    [
+                        {
+                            "status": self._get_status_value(leg.status),
+                            "odds": leg.odds,
+                            "live_odds": leg.live_odds,
+                            "live_odds_at": leg.live_odds_at,
+                            "live_score_changed_at": leg.live_score_changed_at,
+                        }
+                        for leg in slip.legs
+                    ],
+                )
+                is None
+            ):
                 continue
             try:
                 self._assistant.cash_out_slip(slip.slip_id, threshold_pct=threshold)

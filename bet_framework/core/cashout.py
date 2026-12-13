@@ -75,21 +75,11 @@ def estimate_cashout(
                 now=now,
             ):
                 return None
-            if (
-                not isinstance(odds, (int, float))
-                or not math.isfinite(odds)
-                or odds < 1
-            ):
+            if not isinstance(odds, (int, float)) or not math.isfinite(odds) or odds < 1:
                 return None
             unresolved.append(float(odds))
 
-    if (
-        not unresolved
-        or not math.isfinite(total_odds)
-        or total_odds <= 0
-        or not math.isfinite(units)
-        or units < 0
-    ):
+    if not unresolved or not math.isfinite(total_odds) or total_odds <= 0 or not math.isfinite(units) or units < 0:
         return None
 
     probability = math.prod(1.0 / odds for odds in unresolved)

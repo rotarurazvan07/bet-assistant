@@ -1002,10 +1002,7 @@ class BetAssistant(BaseStorageManager):
                     outcome_info = self.process_leg_result(leg_id, base_info, market, market_type, match_name)
                     if not outcome_info:
                         continue
-                    if (
-                        base_info.status == MatchStatus.LIVE
-                        and outcome_info.outcome not in (Outcome.WON, Outcome.LOST)
-                    ):
+                    if base_info.status == MatchStatus.LIVE and outcome_info.outcome not in (Outcome.WON, Outcome.LOST):
                         outcome_info.live_odds = live_data.live_odds.get((market, market_type))
                         self.update_live_odds(leg_id, outcome_info.live_odds)
                         quote_state = self.fetch_rows(

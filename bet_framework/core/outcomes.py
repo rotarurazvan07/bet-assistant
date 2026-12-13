@@ -91,21 +91,29 @@ def determine_live_early_outcome(home: int, away: int, market: str, market_type:
         MarketType.OVER_UNDER_35,
         MarketType.OVER_UNDER_45,
     }:
-        if market_key in {
-            MarketKey.OVER_05,
-            MarketKey.OVER_15,
-            MarketKey.OVER_25,
-            MarketKey.OVER_35,
-            MarketKey.OVER_45,
-        } and outcome == Outcome.WON:
+        if (
+            market_key
+            in {
+                MarketKey.OVER_05,
+                MarketKey.OVER_15,
+                MarketKey.OVER_25,
+                MarketKey.OVER_35,
+                MarketKey.OVER_45,
+            }
+            and outcome == Outcome.WON
+        ):
             return Outcome.WON
-        if market_key in {
-            MarketKey.UNDER_05,
-            MarketKey.UNDER_15,
-            MarketKey.UNDER_25,
-            MarketKey.UNDER_35,
-            MarketKey.UNDER_45,
-        } and outcome == Outcome.LOST:
+        if (
+            market_key
+            in {
+                MarketKey.UNDER_05,
+                MarketKey.UNDER_15,
+                MarketKey.UNDER_25,
+                MarketKey.UNDER_35,
+                MarketKey.UNDER_45,
+            }
+            and outcome == Outcome.LOST
+        ):
             return Outcome.LOST
     return None
 

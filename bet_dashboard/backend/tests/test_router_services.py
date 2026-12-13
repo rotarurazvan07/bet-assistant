@@ -168,13 +168,15 @@ class TestSaveSettings:
 
     def test_save_settings_persists_profile_schedules_only(self, services_client) -> None:
         tc, mock = services_client
-        rows = [{
-            "name": "low",
-            "auto_generate": True,
-            "generate_hour": 9,
-            "generate_minute": 15,
-            "cash_out_threshold": 75,
-        }]
+        rows = [
+            {
+                "name": "low",
+                "auto_generate": True,
+                "generate_hour": 9,
+                "generate_minute": 15,
+                "cash_out_threshold": 75,
+            }
+        ]
         r = tc.post(f"{BASE}/settings", json={"profile_schedules": rows})
         assert r.status_code == 200
         echoed = r.json()["profile_schedules"][0]

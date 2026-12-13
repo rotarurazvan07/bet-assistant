@@ -25,8 +25,8 @@ import pandas as pd
 import pytest
 
 from bet_framework.BetAssistant import MARKET_MAP, BetAssistant
-from bet_framework.core.consensus import calc_consensus
 from bet_framework.core.cashout import CashoutThresholdNotMet, is_live_quote_usable
+from bet_framework.core.consensus import calc_consensus
 from bet_framework.core.live_data import LiveMatchData
 from bet_framework.core.outcomes import determine_outcome, parse_score
 from bet_framework.core.scoring import (

@@ -214,10 +214,7 @@ def _get_units(slip) -> float:
 
 def _is_financially_settled(slip) -> bool:
     """A cash-out settles the money even while the prediction is unresolved."""
-    return (
-        _get_status_value(slip.slip_status) in ("Won", "Lost")
-        or getattr(slip, "cashout_return", None) is not None
-    )
+    return _get_status_value(slip.slip_status) in ("Won", "Lost") or getattr(slip, "cashout_return", None) is not None
 
 
 def _get_realized_profit(slip) -> float | None:

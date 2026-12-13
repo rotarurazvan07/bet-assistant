@@ -80,10 +80,7 @@ def _get_status_value(status) -> str:
 
 def _is_settled_or_cashed_out(slip) -> bool:
     """Include actual outcomes and cash-outs without redefining the outcome."""
-    return (
-        _get_status_value(slip.slip_status) in ("Won", "Lost")
-        or getattr(slip, "cashout_return", None) is not None
-    )
+    return _get_status_value(slip.slip_status) in ("Won", "Lost") or getattr(slip, "cashout_return", None) is not None
 
 
 # ── Drawdown ───────────────────────────────────────────────────────────────────
