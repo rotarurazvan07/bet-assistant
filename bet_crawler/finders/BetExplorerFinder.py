@@ -343,6 +343,57 @@ def _parse_live_event_odds(
     return odds if math.isfinite(odds) and odds > 0 else None
 
 
+def _finished_score_from_page(html: str, event_id: str) -> str | None:
+    soup = BeautifulSoup(html, "html.parser")
+    for script in soup.find_all("script", type="application/ld+json"):
+        raw_json = script.string or script.get_text(strip=True)
+        if not raw_json:
+            continue
+        try:
+            data = json.loads(raw_json)
+        except json.JSONDecodeError:
+            continue
+
+        if isinstance(data, list):
+            events = data
+        elif isinstance(data, Mapping):
+            graph = data.get("@graph")
+            events = graph if isinstance(graph, list) else [data]
+        else:
+            continue
+
+        for event in events:
+            if not isinstance(event, Mapping):
+                continue
+            event_type = event.get("@type", [])
+            event_types = event_type if isinstance(event_type, list) else [event_type]
+            event_url = event.get("url")
+            if "SportsEvent" not in event_types or not isinstance(event_url, str):
+                continue
+            page_event_id = urlparse(event_url).path.rstrip("/").rsplit("/", 1)[-1]
+            event_status = str(event.get("eventStatus", "")).rstrip("/").rsplit("/", 1)[-1]
+            if page_event_id != event_id or event_status != "EventEnded":
+                continue
+
+            score_node = soup.select_one("#js-score, .list-details__item__score")
+            score = score_node.get_text(strip=True) if score_node else ""
+            return score if re.fullmatch(r"\d{1,2}:\d{1,2}", score) else None
+    return None
+
+
+def _fetch_finished_match_data(url: str, event_id: str, timeout: float) -> LiveMatchData | None:
+    parsed_url = urlparse(url)
+    hostname = (parsed_url.hostname or "").lower()
+    request = Request(
+        f"https://{hostname}{parsed_url.path}",
+        headers={"Accept": "text/html", "Referer": url, "User-Agent": "Mozilla/5.0"},
+    )
+    with urlopen(request, timeout=timeout) as response:  # nosec B310
+        html = response.read().decode("utf-8", errors="replace")
+    score = _finished_score_from_page(html, event_id)
+    return LiveMatchData(score=score, minute=None, live_odds={}) if score else None
+
+
 def fetch_live_match_data(
     url: str,
     picks: Sequence[tuple[MarketKey, MarketType]],
@@ -352,6 +403,7 @@ def fetch_live_match_data(
     """Fetch a BetExplorer match result and requested live odds.
 
     A scored non-live event is returned with no minute to mark a final result.
+    Ended match pages supply the final score after it disappears from live results.
     Unsupported, upcoming, or not-yet-resolved matches return None.
     """
     parsed_url = urlparse(url)
@@ -382,18 +434,22 @@ def fetch_live_match_data(
     events = payload.get("events") if isinstance(payload, Mapping) else None
     event = events.get(event_id) if isinstance(events, Mapping) else None
     if not isinstance(event, Mapping):
-        return None
+        return _fetch_finished_match_data(url, event_id, timeout)
 
     raw_score = event.get("score")
     score = raw_score if isinstance(raw_score, str) and re.fullmatch(r"\d{1,2}:\d{1,2}", raw_score) else None
     if event.get("finished") in (1, "1", True):
-        return LiveMatchData(score=score, minute=None, live_odds={}) if score else None
+        if score:
+            return LiveMatchData(score=score, minute=None, live_odds={})
+        return _fetch_finished_match_data(url, event_id, timeout)
     if event.get("live_bet") == "y":
         raw_minute = event.get("minute")
         if isinstance(raw_minute, str) and raw_minute.isdigit():
             raw_minute = int(raw_minute)
         if isinstance(raw_minute, int) and not isinstance(raw_minute, bool) and raw_minute > 0:
             minute = f"{raw_minute}'"
+        elif isinstance(raw_minute, int) and not isinstance(raw_minute, bool) and raw_minute == 0:
+            minute = "HT"
         elif isinstance(raw_minute, str) and raw_minute.strip():
             minute = raw_minute.strip()
             if re.fullmatch(r"\d+(?:\+\d+)?", minute):
@@ -403,7 +459,7 @@ def fetch_live_match_data(
         else:
             minute = "LIVE"
     else:
-        return None
+        return _fetch_finished_match_data(url, event_id, timeout) if score else None
 
     live_odds = {}
     for market, market_type in dict.fromkeys(picks):

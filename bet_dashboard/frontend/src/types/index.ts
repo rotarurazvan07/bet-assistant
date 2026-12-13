@@ -145,6 +145,9 @@ export interface Profile {
     min_pick_quality: number | null;
     odds_movement_weight: number | null;
     odds_movement_strength_min: number | null;
+    /** Legacy persisted switch; Services now derives it from the threshold. */
+    cash_out?: boolean;
+    cash_out_threshold?: number;
 }
 
 export type ProfilesMap = Record<string, Profile>;
@@ -172,18 +175,24 @@ export interface LegOddsSnapshot {
 }
 
 export interface BetLeg {
+    leg_id?: number | null;
     match_name: string; datetime: string | null;
     market: string; market_type: string | null;
     odds: number; status: string; result_url: string | null;
     league: string | null;
     predictions: SourcePrediction[];
     final_score: string | null;
+    live_odds?: number | null;
     odds_history?: LegOddsSnapshot[];
 }
 
 export interface BetSlip {
     slip_id: number; date_generated: string; profile: string;
     total_odds: number; units: number; slip_status: string; legs: BetLeg[];
+    cashout_return?: number | null;
+    cashout_at?: string | null;
+    cashout_value?: number | null;
+    estimated_chance?: number | null;
     net_profit?: number;  // Optional: calculated on backend for settled slips, or client-side
 }
 
@@ -210,6 +219,7 @@ export interface SlipCalendarData {
 
 export interface SlipStats {
     total_settled: number; total_won_count: number;
+    total_decided_count?: number; total_cashed_out_count?: number;
     win_rate: number; implied_win_rate: number; edge: number;
     total_units_bet: number; gross_return: number;
     net_profit: number; roi_percentage: number;
@@ -263,6 +273,7 @@ export interface CorrelationRecord {
 export interface ProfileScatterPoint {
     profile: string; avg_odds: number; win_rate: number;
     net_profit: number; volume: number; break_even_win_rate: number;
+    decided?: number; won?: number; lost?: number; cashed_out?: number;
 }
 
 export interface MarketBreakdown {
@@ -396,6 +407,8 @@ export interface ProfileSchedule {
     stake_mode?: StakeMode;
     run_daily_count: number;
     order: number;
+    /** Automatic cash-out threshold; 100 disables automatic cash-out. */
+    cash_out_threshold: number;
     /** ISO UTC of the last successful generation, or null when never generated. */
     last_generated_at?: string | null;
     /** ISO UTC of the next scheduled run (server-computed), null when auto is off. */

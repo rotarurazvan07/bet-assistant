@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -97,16 +97,190 @@ def test_validate_slips_returns_live_odds_from_provider(tmp_path, endpoint_times
         if not endpoint_times_out:
             assert report.live[0].score == "1:0"
             assert report.live[0].minute == "36'"
-            assert report.live[0].live_odds == 2.35
+            assert report.live[0].live_odds is None
         assert len(provider_calls) == 1
         url, picks, timeout = provider_calls[0]
         assert url == leg.result_url
         assert picks == [(MarketKey.BTTS_YES, MarketType.BTTS)]
         assert 0 < timeout <= 8
         assert report.errors == int(endpoint_times_out)
-        rows = ba.fetch_rows("SELECT status, final_score FROM legs")
+        rows = ba.fetch_rows("SELECT status, final_score, live_odds FROM legs")
         assert rows[0]["status"] == (Outcome.PENDING if endpoint_times_out else Outcome.LIVE)
         assert rows[0]["final_score"] == (None if endpoint_times_out else "1:0")
+        assert rows[0]["live_odds"] == (None if endpoint_times_out else 2.35)
+        if not endpoint_times_out:
+            score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+            ba.conn.execute(
+                "UPDATE legs SET live_score_changed_at = ?",
+                (score_changed_at,),
+            )
+            ba.conn.commit()
+            next_report = ba.validate_slips()
+            assert next_report.live[0].live_odds == 2.35
+            assert len(provider_calls) == 2
+    finally:
+        ba.close()
+
+
+@pytest.mark.parametrize(
+    "market,market_type,score,expected",
+    [
+        (MarketKey.OVER_25, MarketType.OVER_UNDER_25, "2:1", Outcome.WON),
+        (MarketKey.UNDER_25, MarketType.OVER_UNDER_25, "2:1", Outcome.LOST),
+        (MarketKey.BTTS_YES, MarketType.BTTS, "1:1", Outcome.WON),
+        (MarketKey.BTTS_NO, MarketType.BTTS, "1:1", Outcome.LOST),
+    ],
+)
+def test_monotonic_live_markets_settle_only_after_score_cooldown(
+    tmp_path,
+    market: MarketKey,
+    market_type: MarketType,
+    score: str,
+    expected: Outcome,
+) -> None:
+    def provider(_url, _picks, *, timeout):
+        return LiveMatchData(score=score, minute="84'", live_odds={(market, market_type): 1.5})
+
+    ba = BetAssistant(
+        str(tmp_path / f"early-{market.value}.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=provider,
+    )
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=market,
+        market_type=market_type,
+        odds=1.5,
+        result_url=f"https://scores.example/{market.value}",
+        consensus=80.0,
+        sources=3,
+    )
+    try:
+        slip_id = ba.save_slip("test", [leg])
+        first_report = ba.validate_slips()
+        assert len(first_report.live) == 1
+        assert first_report.settled == []
+        assert ba.get_slips()[0].legs[0].status == Outcome.LIVE
+
+        score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+        ba.conn.execute(
+            "UPDATE legs SET live_score_changed_at = ? WHERE slip_id = ?",
+            (score_changed_at, slip_id),
+        )
+        ba.conn.commit()
+
+        second_report = ba.validate_slips()
+        assert len(second_report.settled) == 1
+        assert second_report.settled[0].outcome == expected
+        assert second_report.live == []
+        assert ba.get_slips()[0].legs[0].status == expected
+    finally:
+        ba.close()
+
+
+def test_early_won_leg_keeps_multileg_slip_open_for_cashout(tmp_path) -> None:
+    live_data = {
+        "over": LiveMatchData(
+            score="2:1",
+            minute="84'",
+            live_odds={(MarketKey.OVER_25, MarketType.OVER_UNDER_25): 1.3},
+        ),
+        "home": LiveMatchData(
+            score="2:0",
+            minute="84'",
+            live_odds={(MarketKey.HOME, MarketType.RESULT): 1.4},
+        ),
+    }
+
+    def provider(url, _picks, *, timeout):
+        return live_data[url.rsplit("/", 1)[-1]]
+
+    ba = BetAssistant(
+        str(tmp_path / "multileg-early-won.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=provider,
+    )
+    legs = [
+        CandidateLeg(
+            match_name="Over match",
+            datetime=datetime.now(),
+            market=MarketKey.OVER_25,
+            market_type=MarketType.OVER_UNDER_25,
+            odds=1.5,
+            result_url="https://scores.example/over",
+            consensus=80.0,
+            sources=3,
+        ),
+        CandidateLeg(
+            match_name="Home match",
+            datetime=datetime.now(),
+            market=MarketKey.HOME,
+            market_type=MarketType.RESULT,
+            odds=1.6,
+            result_url="https://scores.example/home",
+            consensus=80.0,
+            sources=3,
+        ),
+    ]
+    try:
+        slip_id = ba.save_slip("test", legs)
+        ba.validate_slips()
+        score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+        ba.conn.execute(
+            "UPDATE legs SET live_score_changed_at = ? WHERE slip_id = ?",
+            (score_changed_at, slip_id),
+        )
+        ba.conn.commit()
+
+        report = ba.validate_slips()
+        slip = ba.get_slips()[0]
+
+        assert [item.outcome for item in report.settled] == [Outcome.WON]
+        assert [item.market for item in report.settled] == [MarketKey.OVER_25]
+        assert [item.market for item in report.live] == [MarketKey.HOME]
+        assert slip.slip_status == Outcome.LIVE
+        assert {leg.market: leg.status for leg in slip.legs} == {
+            MarketKey.OVER_25: Outcome.WON,
+            MarketKey.HOME: Outcome.LIVE,
+        }
+        assert ba.cash_out_slip(slip_id)["cashout_return"] == pytest.approx(2.4 / 1.4)
+    finally:
+        ba.close()
+
+
+def test_missing_live_odds_clears_previous_price_and_disables_cashout(tmp_path) -> None:
+    def provider(_url, _picks, *, timeout):
+        return LiveMatchData(score="1:0", minute="36'", live_odds={})
+
+    ba = BetAssistant(
+        str(tmp_path / "validate-live-missing-odds.db"),
+        tz=ZoneInfo("UTC"),
+        live_data_provider=provider,
+    )
+    leg = CandidateLeg(
+        match_name="A vs B",
+        datetime=datetime.now(),
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        odds=1.83,
+        result_url="https://scores.example/football/auxerre-toulouse/Uk44Jhpn/",
+        consensus=80.0,
+        sources=3,
+    )
+    try:
+        slip_id = ba.save_slip("test", [leg])
+        leg_id = ba.fetch_rows("SELECT leg_id FROM legs WHERE slip_id = ?", (slip_id,))[0]["leg_id"]
+        ba.update_leg(leg_id, Outcome.LIVE)
+        ba.update_live_odds(leg_id, 2.4)
+
+        report = ba.validate_slips()
+
+        assert report.live[0].live_odds is None
+        row = ba.fetch_rows("SELECT live_odds FROM legs WHERE leg_id = ?", (leg_id,))[0]
+        assert row["live_odds"] is None
+        with pytest.raises(ValueError, match="Cash-out value is unavailable"):
+            ba.cash_out_slip(slip_id)
     finally:
         ba.close()
 

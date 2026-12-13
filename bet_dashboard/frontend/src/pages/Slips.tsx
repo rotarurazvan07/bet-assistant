@@ -1,13 +1,13 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { fetchSlips, deleteSlip, validateSlips, cancelValidation, generateSlips } from '../api/data';
+import { fetchProfiles, fetchSlips, deleteSlip, cashOutSlip, validateSlips, cancelValidation, generateSlips } from '../api/data';
 import EmptyState, { TrackEmptyIcon } from '../components/EmptyState';
 import { SlipCard, SlipDetailModal } from '../components/BetComponents';
 import SlipCalendar from '../components/SlipCalendar';
 import DateRangeFields from '../components/DateRangeFields';
 import { Toggle } from '../components/ui';
 import { ProfileSelector } from '../components/ui/ProfileSelector';
-import type { SlipsPage, LiveData, BetSlip, ValidationCompletion, ValidationProgress } from '../types';
+import type { SlipsPage, LiveData, BetSlip, ProfilesMap, ValidationCompletion, ValidationProgress } from '../types';
 import { useProfileSelection } from '../hooks/useProfileSelection';
 import { usePageDateRange } from '../hooks/usePageDateRange';
 import { Box, Button, Drawer, SwipeableDrawer, Typography, useMediaQuery } from '@mui/material';
@@ -40,6 +40,7 @@ export default function Slips({
     const navigate = useNavigate();
     const { dateFrom, setDateFrom, dateTo, setDateTo } = usePageDateRange('track');
     const [data, setData] = useState<SlipsPage | null>(null);
+    const [profilesConfig, setProfilesConfig] = useState<ProfilesMap>({});
 
     // Initialize selectedProfiles from shared storage (persists across Slips/Analytics)
     const { selectedProfiles, setSelectedProfiles } = useProfileSelection({
@@ -88,6 +89,7 @@ export default function Slips({
     const validationNoticeTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
     const [validationJobId, setValidationJobId] = useState<string | null>(null);
     const [cancelRequested, setCancelRequested] = useState(false);
+    const [cashoutSlipId, setCashoutSlipId] = useState<number | null>(null);
     const [selectedSlip, setSelectedSlip] = useState<BetSlip | null>(null);
     const [view, setView] = useState<'grid' | 'calendar'>('grid');
     const [filtersOpen, setFiltersOpen] = useState(false);
@@ -179,13 +181,14 @@ export default function Slips({
             setData(previous => append && previous
                 ? { ...d, slips: [...previous.slips, ...d.slips], profiles: previous.profiles }
                 : d);
-            // Update local live data from the slip legs that have live status
+            // Preserve per-leg live data while refreshing slip details.
             setLocalLiveData(previous => {
                 const ld: LiveData = {};
                 d.slips.forEach(slip => {
                     slip.legs.forEach(leg => {
-                        if (leg.status === 'Live' && leg.match_name) {
-                            ld[leg.match_name] = previous[leg.match_name] ?? { score: '', minute: '' };
+                        if (leg.status === 'Live' && leg.leg_id != null) {
+                            const key = String(leg.leg_id);
+                            ld[key] = previous[key] ?? { score: '', minute: '' };
                         }
                     });
                 });
@@ -208,6 +211,20 @@ export default function Slips({
     useEffect(() => {
         queueMicrotask(() => { void load(); });
     }, [load]);
+
+    useEffect(() => {
+        let isCurrent = true;
+        fetchProfiles()
+            .then(profiles => {
+                if (isCurrent) setProfilesConfig(profiles);
+            })
+            .catch(error => {
+                console.error('Failed to load profile cash-out thresholds:', error);
+            });
+        return () => {
+            isCurrent = false;
+        };
+    }, []);
 
     useEffect(() => {
         const target = loadMoreRef.current;
@@ -237,6 +254,7 @@ export default function Slips({
                 setCancelRequested(false);
                 showValidationNotice('Could not cancel validation. Please try again.');
             }
+
             return;
         }
 
@@ -249,7 +267,7 @@ export default function Slips({
             setCompletedJobId(jobId);
             const ld: LiveData = {};
             result.live_data.forEach(item => {
-                ld[item.match_name] = {
+                ld[String(item.leg_id)] = {
                     score: item.score,
                     minute: item.minute,
                     live_odds: item.live_odds,
@@ -276,6 +294,20 @@ export default function Slips({
         } finally {
             setValidationJobId(null);
             setCancelRequested(false);
+        }
+    }
+
+    async function handleCashout(slipId: number) {
+        setCashoutSlipId(slipId);
+        try {
+            const result = await cashOutSlip(slipId);
+            showStatus(`Cashed out for ${result.cashout_return.toFixed(2)}u`);
+            await load();
+        } catch (error) {
+            console.error('Failed to cash out slip:', error);
+            showStatus('Could not cash out this slip. Refresh the quote and try again.');
+        } finally {
+            setCashoutSlipId(null);
         }
     }
 
@@ -551,15 +583,32 @@ export default function Slips({
                     {data && data.slips.length > 0 && (
                         <div style={{ opacity: loading ? 0.6 : 1, transition: 'opacity .2s' }}>
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                                {data.slips.map(slip => (
-                                    <SlipCard
-                                        key={slip.slip_id}
-                                        slip={slip}
-                                        liveData={liveData}
-                                        onDelete={handleDelete}
-                                        onCardClick={() => setSelectedSlip(slip)}
-                                    />
-                                ))}
+                                {data.slips.map(slip => {
+                                    const profile = profilesConfig[slip.profile];
+                                    const threshold = profile?.cash_out_threshold;
+                                    const cashOutEnabled = profile?.cash_out === undefined
+                                        ? typeof threshold === 'number' && threshold < 100
+                                        : profile.cash_out;
+                                    const cashoutThreshold = cashOutEnabled
+                                        && typeof threshold === 'number'
+                                        && Number.isFinite(threshold)
+                                        && threshold >= 0
+                                        && threshold < 100
+                                        ? threshold
+                                        : undefined;
+                                    return (
+                                        <SlipCard
+                                            key={slip.slip_id}
+                                            slip={slip}
+                                            liveData={liveData}
+                                            cashoutThreshold={cashoutThreshold}
+                                            onDelete={handleDelete}
+                                            onCashout={handleCashout}
+                                            cashoutPending={cashoutSlipId === slip.slip_id}
+                                            onCardClick={() => setSelectedSlip(slip)}
+                                        />
+                                    );
+                                })}
                             </div>
                             {data.page < data.total_pages && (
                                 <div ref={loadMoreRef} className="py-6 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>

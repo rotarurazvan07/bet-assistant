@@ -21,7 +21,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from bet_framework.core.outcomes import determine_outcome, parse_score
+from bet_framework.core.outcomes import determine_live_early_outcome, determine_outcome, parse_score
 from bet_framework.markets.enums import MarketKey, MarketType, Outcome
 
 # -- parse_score ----------------------------------------------------------------
@@ -258,6 +258,29 @@ class TestDetermineOutcomeOverUnder:
             assert over == Outcome.WON
         else:
             assert under == Outcome.WON
+
+
+@pytest.mark.parametrize(
+    "home,away,market,market_type,expected",
+    [
+        (2, 1, MarketKey.OVER_25, MarketType.OVER_UNDER_25, Outcome.WON),
+        (2, 1, MarketKey.UNDER_25, MarketType.OVER_UNDER_25, Outcome.LOST),
+        (1, 1, MarketKey.BTTS_YES, MarketType.BTTS, Outcome.WON),
+        (1, 1, MarketKey.BTTS_NO, MarketType.BTTS, Outcome.LOST),
+        (2, 0, MarketKey.HOME, MarketType.RESULT, None),
+        (1, 0, MarketKey.BTTS_NO, MarketType.BTTS, None),
+        (2, 0, MarketKey.UNDER_25, MarketType.OVER_UNDER_25, None),
+        (0, 0, MarketKey.OVER_25, MarketType.OVER_UNDER_25, None),
+    ],
+)
+def test_live_early_outcome_only_settles_irreversible_markets(
+    home: int,
+    away: int,
+    market: MarketKey,
+    market_type: MarketType,
+    expected: Outcome | None,
+) -> None:
+    assert determine_live_early_outcome(home, away, market, market_type) == expected
 
 
 # -- determine_outcome: BTTS ----------------------------------------------------------

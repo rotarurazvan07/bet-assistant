@@ -157,6 +157,7 @@ class SlipIn(BaseModel):
 class BetLegOut(BaseModel):
     """Response model for one slip leg."""
 
+    leg_id: int | None = None
     match_name: str
     datetime: str | None = None
     market: MarketKey
@@ -167,6 +168,7 @@ class BetLegOut(BaseModel):
     league: str | None = None
     predictions: list[dict] = []
     odds_history: list[dict] = []
+    live_odds: float | None = None
 
 
 class BetSlipOut(BaseModel):
@@ -203,6 +205,14 @@ class ProfileScheduleIn(BaseModel):
     stake_mode: str | None = None
     run_daily_count: int | None = None
     order: int | None = None
+    cash_out_threshold: float | None = None
+
+    @field_validator("cash_out_threshold")
+    @classmethod
+    def validate_cash_out_threshold(cls, value: float | None) -> float | None:
+        if value is not None and not 0 <= value <= 100:
+            raise ValueError("cash_out_threshold must be between 0 and 100")
+        return value
 
 
 class ServicesSettingsIn(BaseModel):

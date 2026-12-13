@@ -528,5 +528,9 @@ class TestProfileRoundTrip:
         assert set(data) == (set(BetSlipConfig.__dataclass_fields__) - set(_RUNTIME_ONLY)) | {
             "units",
             "target_payout",
+            "cash_out",
+            "cash_out_threshold",
             "run_daily_count",
         }
+        assert data["cash_out"] is False
+        assert data["cash_out_threshold"] == 100.0

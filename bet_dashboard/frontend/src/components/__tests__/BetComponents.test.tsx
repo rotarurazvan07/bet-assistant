@@ -122,22 +122,63 @@ describe('BetLegRow', () => {
         render(
             <BetLegRow
                 leg={makeBetLeg({ status: 'Live' })}
-                liveData={{ 'Arsenal vs Chelsea': { score: '2-1', minute: '67’' } }}
+                liveData={{ '1': { score: '2-1', minute: '67’' } }}
             />,
         );
         expect(screen.getByText('2-1')).toBeInTheDocument();
         expect(screen.getByText('67’')).toBeInTheDocument();
     });
 
+    it('stacks entry odds, pick, and pulsing live odds inside the badge', () => {
+        render(
+            <BetLegRow
+                leg={makeBetLeg({ status: 'Live', market: 'under_35', odds: 2.01 })}
+                liveData={{ '1': { score: '0-0', minute: '47’', live_odds: 1.56 } }}
+            />,
+        );
+
+        const pick = screen.getByText('U3.5');
+        expect(pick).toHaveClass('text-xs', 'sm:text-sm');
+        const entryOdds = screen.getByLabelText('Entry odds 2.01');
+        expect(entryOdds).toHaveClass('text-xs', 'sm:text-sm');
+        const liveOdds = screen.getByLabelText('Live odds 1.56');
+        expect(liveOdds).toHaveTextContent('1.56');
+        expect(liveOdds).toHaveClass('animate-pulse', 'text-xs', 'sm:text-sm');
+        expect(liveOdds.getAttribute('style')).toContain('color: var(--live)');
+        expect(screen.getByText('47’')).toHaveClass('text-[11px]', 'sm:text-[13px]');
+        const badge = pick.parentElement;
+        const oddsColumn = entryOdds.parentElement;
+        expect(badge?.children[1]).toHaveClass('border-l');
+        expect(oddsColumn?.children[1]).toHaveClass('h-px');
+    });
+
     it('colors a live leg from its score even when another leg lost', () => {
         render(
             <BetLegRow
                 leg={makeBetLeg({ status: 'Live', market: 'home' })}
-                liveData={{ 'Arsenal vs Chelsea': { score: '2-1', minute: '67’' } }}
+                liveData={{ '1': { score: '2-1', minute: '67’' } }}
             />,
         );
 
         expect(screen.getByText(/1 @1\.90/).getAttribute('style')).toContain('border: 2px solid var(--potential-win)');
+    });
+
+    it('keeps live odds attached to each pick when multiple picks share a match', () => {
+        render(
+            <>
+                <BetLegRow
+                    leg={makeBetLeg({ leg_id: 1, status: 'Live', market: 'home', live_odds: 1.83 })}
+                    liveData={{ '1': { score: '0:0', minute: '47’', live_odds: 1.83 }, '2': { score: '0:0', minute: '47’', live_odds: 3.09 } }}
+                />
+                <BetLegRow
+                    leg={makeBetLeg({ leg_id: 2, status: 'Live', market: 'over_25', live_odds: 3.09 })}
+                    liveData={{ '1': { score: '0:0', minute: '47’', live_odds: 1.83 }, '2': { score: '0:0', minute: '47’', live_odds: 3.09 } }}
+                />
+            </>,
+        );
+
+        expect(screen.getByLabelText('Live odds 1.83')).toBeInTheDocument();
+        expect(screen.getByLabelText('Live odds 3.09')).toBeInTheDocument();
     });
 });
 
@@ -193,76 +234,18 @@ describe('SlipCard', () => {
         expect(summary.children).toHaveLength(2);
     });
 
-    it.each([
-        {
-            label: 'all pending',
-            legs: [
-                makeBetLeg({ status: 'Pending', odds: 2 }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match B' }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match C' }),
-            ],
-            chance: 12.5,
-        },
-        {
-            label: 'one live and two pending',
-            legs: [
-                makeBetLeg({ status: 'Live', odds: 2 }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match B' }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match C' }),
-            ],
-            chance: 12.5,
-        },
-        {
-            label: 'one won and two pending',
-            legs: [
-                makeBetLeg({ status: 'Won', odds: 2 }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match B' }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match C' }),
-            ],
-            chance: 25,
-        },
-    ])('estimates win chance for $label in both card and modal', ({ legs, chance }) => {
-        const slip = makeSlip({ legs });
+    it('omits estimated chance from the slip card and detail modal', () => {
+        const slip = makeSlip({
+            slip_status: 'Live',
+            legs: [makeBetLeg({ status: 'Live', odds: 2, live_odds: 1.25 })],
+        });
         render(
             <>
-                <SlipCard slip={slip} />
+                <SlipCard slip={slip} onCashout={() => {}} />
                 <SlipDetailModal slip={slip} onClose={() => {}} />
             </>,
         );
 
-        const gauges = screen.getAllByRole('progressbar', { name: 'Estimated chance' });
-        expect(gauges).toHaveLength(2);
-        gauges.forEach(gauge => {
-            expect(gauge).toHaveAttribute('aria-valuenow', String(chance));
-            expect(gauge).toHaveAttribute('aria-valuetext', `${chance.toFixed(1)}% estimated chance`);
-            expect(gauge).toHaveTextContent(`${chance.toFixed(1)}%`);
-        });
-    });
-
-    it('does not show win chance when any leg is lost or no legs are unsettled', () => {
-        const lostSlip = makeSlip({
-            legs: [
-                makeBetLeg({ status: 'Lost', odds: 2 }),
-                makeBetLeg({ status: 'Pending', odds: 2, match_name: 'Match B' }),
-            ],
-        });
-        const settledSlip = makeSlip({
-            legs: [makeBetLeg({ status: 'Won', odds: 2 })],
-        });
-        const { rerender } = render(
-            <>
-                <SlipCard slip={lostSlip} />
-                <SlipDetailModal slip={lostSlip} onClose={() => {}} />
-            </>,
-        );
-        expect(screen.queryByRole('progressbar', { name: 'Estimated chance' })).not.toBeInTheDocument();
-
-        rerender(
-            <>
-                <SlipCard slip={settledSlip} />
-                <SlipDetailModal slip={settledSlip} onClose={() => {}} />
-            </>,
-        );
         expect(screen.queryByRole('progressbar', { name: 'Estimated chance' })).not.toBeInTheDocument();
     });
 
@@ -313,6 +296,53 @@ describe('SlipCard', () => {
         render(<SlipCard slip={makeSlip({ slip_status: 'Won', total_odds: 2.5, units: 1 })} />);
         // netProfit = (2.5-1)*1 = +1.50
         expect(screen.getByText('+1.50')).toBeInTheDocument();
+    });
+
+    it('shows cash-out P&L while retaining the live outcome status', () => {
+        const onCashout = vi.fn();
+        render(
+            <SlipCard
+                slip={makeSlip({ slip_status: 'Live', units: 1, cashout_return: 2.5, cashout_value: 3 })}
+                onCashout={onCashout}
+            />,
+        );
+
+        expect(screen.getByText('Live')).toBeInTheDocument();
+        expect(screen.getByText('Cashed out · 2.50u')).toBeInTheDocument();
+        expect(screen.getByText('+1.50')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Cash out/ })).not.toBeInTheDocument();
+    });
+
+    it('shows the final outcome and cashed-out label after a match settles', () => {
+        render(
+            <SlipCard
+                slip={makeSlip({
+                    slip_status: 'Won',
+                    cashout_return: 1.07,
+                    legs: [makeBetLeg({ status: 'Won', final_score: '0:6' })],
+                })}
+            />,
+        );
+
+        expect(screen.getByText('Won')).toBeInTheDocument();
+        expect(screen.getByText('Cashed out · 1.07u')).toBeInTheDocument();
+    });
+
+    it('keeps cash-out visible but disabled while a fresh live quote is unavailable', () => {
+        render(
+            <SlipCard
+                slip={makeSlip({
+                    slip_status: 'Live',
+                    cashout_value: null,
+                    legs: [makeBetLeg({ status: 'Live', final_score: '2:0' })],
+                })}
+                onCashout={vi.fn()}
+            />,
+        );
+
+        const button = screen.getByRole('button', { name: 'Cash out slip 1 temporarily unavailable' });
+        expect(button).toBeDisabled();
+        expect(button).toHaveTextContent('CO unavailable');
     });
 
     it('card click fires onCardClick', async () => {
@@ -442,5 +472,18 @@ describe('SlipDetailModal — settled footer', () => {
     it('Won slip shows net profit in header (calculateNetProfit branch)', () => {
         render(<SlipDetailModal slip={makeSlip({ slip_status: 'Won', total_odds: 2.5, units: 1 })} onClose={() => {}} />);
         expect(screen.getByText(/\+1\.50/)).toBeInTheDocument();
+    });
+
+    it('shows a lost outcome separately from a profitable cash-out return', () => {
+        render(
+            <SlipDetailModal
+                slip={makeSlip({ slip_status: 'Lost', units: 1, total_odds: 4, cashout_return: 2.5 })}
+                onClose={() => {}}
+            />,
+        );
+
+        expect(screen.getAllByText('Lost')).toHaveLength(2);
+        expect(screen.getByText('Cash-out P&L')).toBeInTheDocument();
+        expect(screen.getByText('+1.50u')).toBeInTheDocument();
     });
 });

@@ -212,9 +212,32 @@ def _get_units(slip) -> float:
     return 0.0 if slip.units is None else slip.units
 
 
+def _is_financially_settled(slip) -> bool:
+    """A cash-out settles the money even while the prediction is unresolved."""
+    return (
+        _get_status_value(slip.slip_status) in ("Won", "Lost")
+        or getattr(slip, "cashout_return", None) is not None
+    )
+
+
+def _get_realized_profit(slip) -> float | None:
+    """Return realized slip P&L when either the outcome or cash-out is settled."""
+    units = _get_units(slip)
+    cashout_return = getattr(slip, "cashout_return", None)
+    if cashout_return is not None:
+        return float(cashout_return) - units
+
+    status = _get_status_value(slip.slip_status)
+    if status == "Won":
+        return (slip.total_odds - 1) * units
+    if status == "Lost":
+        return -units
+    return None
+
+
 def calculate_initial_bankroll(slips) -> float | None:
     """Infer the opening bankroll from the first settled slip with a stake."""
-    staked_slips = [slip for slip in slips if _get_status_value(slip.slip_status) in ("Won", "Lost") and _get_units(slip) > 0]
+    staked_slips = [slip for slip in slips if _is_financially_settled(slip) and _get_units(slip) > 0]
     if not staked_slips:
         return None
     first_slip = min(
@@ -228,9 +251,7 @@ def calculate_daily_summary(
     slips, profile: str | list[str] | None = None, date_from: str | None = None, date_to: str | None = None
 ) -> list[dict[str, Any]]:
     """Aggregate settled-slip history into daily P&L rows."""
-    from bet_framework.markets.enums import Outcome
-
-    settled_slips = [s for s in slips if _get_status_value(s.slip_status) in ("Won", "Lost")]
+    settled_slips = [s for s in slips if _is_financially_settled(s)]
     settled_slips.sort(key=lambda x: (x.date_generated, getattr(x, "slip_id", 0)))
     initial_bankroll = calculate_initial_bankroll(settled_slips)
 
@@ -244,21 +265,27 @@ def calculate_daily_summary(
                 "units_bet": 0.0,
                 "units_won": 0.0,
                 "won_count": 0,
+                "decided_count": 0,
             }
 
         stats = daily_stats[day]
         stats["slips_count"] += 1
         units = _get_units(s)
         stats["units_bet"] += units
-        if s.slip_status == Outcome.WON:
-            stats["units_won"] += s.total_odds * units
+        status = _get_status_value(s.slip_status)
+        if status in ("Won", "Lost"):
+            stats["decided_count"] += 1
+        if status == "Won":
             stats["won_count"] += 1
+        realized_profit = _get_realized_profit(s)
+        if realized_profit is not None:
+            stats["units_won"] += units + realized_profit
 
     summary = []
     cum_bet = 0.0
     cum_profit = 0.0
     cum_won_count = 0
-    cum_settled_count = 0
+    cum_decided_count = 0
 
     sorted_days = sorted(daily_stats.keys())
     for day in sorted_days:
@@ -268,7 +295,7 @@ def calculate_daily_summary(
         cum_bet += stats["units_bet"]
         cum_profit += profit
         cum_won_count += stats["won_count"]
-        cum_settled_count += stats["slips_count"]
+        cum_decided_count += stats["decided_count"]
 
         summary.append(
             {
@@ -282,7 +309,7 @@ def calculate_daily_summary(
                 "bankroll": round(initial_bankroll + cum_profit, 2) if initial_bankroll is not None else None,
                 "roi_percentage": round((cum_profit / cum_bet * 100) if cum_bet else 0, 2),
                 "win_rate": round(
-                    (cum_won_count / cum_settled_count * 100) if cum_settled_count else 0,
+                    (cum_won_count / cum_decided_count * 100) if cum_decided_count else 0,
                     2,
                 ),
             }
@@ -335,17 +362,15 @@ def calculate_correlation_data(slips) -> list[dict[str, Any]]:
     data = []
     for s in slips:
         slip_status = _get_status_value(s.slip_status)
-        if slip_status in ("Won", "Lost"):
+        profit = _get_realized_profit(s)
+        if profit is not None:
             data.append(
                 {
                     "legs_count": len(s.legs),
                     "total_odds": round(s.total_odds, 2),
                     "units": _get_units(s),
                     "status": slip_status,
-                    "profit": round(
-                        (s.total_odds * _get_units(s) - _get_units(s)) if slip_status == "Won" else -_get_units(s),
-                        2,
-                    ),
+                    "profit": round(profit, 2),
                 }
             )
     return data
@@ -355,14 +380,14 @@ def _daily_pnl_by_date(slips) -> dict:
     """Aggregate settled-slip profit by calendar date (date -> net P&L)."""
     daily_pnl = {}
     for slip in slips:
-        if _get_status_value(slip.slip_status) not in ("Won", "Lost"):
+        profit = _get_realized_profit(slip)
+        if profit is None:
             continue
         units = _get_units(slip)
         if units <= 0:
             continue
         date_str = slip.date_generated.split("T")[0] if "T" in slip.date_generated else slip.date_generated
         date = datetime.strptime(date_str, "%Y-%m-%d")
-        profit = (slip.total_odds - 1) * units if _get_status_value(slip.slip_status) == "Won" else -units
         daily_pnl[date] = daily_pnl.get(date, 0) + profit
     return daily_pnl
 
@@ -411,7 +436,7 @@ def calculate_streak_metrics(slips) -> dict:
     if not slips:
         return empty
 
-    settled_slips = [s for s in slips if _get_status_value(s.slip_status) in ("Won", "Lost")]
+    settled_slips = [s for s in slips if _is_financially_settled(s)]
     if not settled_slips:
         return empty
 
@@ -446,20 +471,17 @@ def calculate_profit_factor(settled_slips) -> float:
     total_losses = 0.0
 
     for slip in settled_slips:
-        status = _get_status_value(slip.slip_status)
-        if status not in ("Won", "Lost"):
-            continue
         units = _get_units(slip)
         if units <= 0:
             continue
 
-        # Calculate slip profit
-        if status == "Won":
-            profit = (slip.total_odds * units) - units
+        profit = _get_realized_profit(slip)
+        if profit is None:
+            continue
+        if profit >= 0:
             total_wins += profit
-        else:  # Lost
-            loss = units
-            total_losses += loss
+        else:
+            total_losses += -profit
 
     if total_losses == 0:
         return 0.0
@@ -485,22 +507,17 @@ def calculate_biggest_win_loss(settled_slips) -> dict:
     biggest_loss = None
 
     for slip in settled_slips:
-        status = _get_status_value(slip.slip_status)
-        if status not in ("Won", "Lost"):
-            continue
         units = _get_units(slip)
         if units <= 0:
             continue
 
-        # Calculate slip net profit
-        if status == "Won":
-            profit = (slip.total_odds * units) - units
-            if biggest_win is None or profit > biggest_win:
-                biggest_win = profit
-        else:  # Lost
-            loss = -units
-            if biggest_loss is None or loss < biggest_loss:
-                biggest_loss = loss
+        profit = _get_realized_profit(slip)
+        if profit is None:
+            continue
+        if profit >= 0 and (biggest_win is None or profit > biggest_win):
+            biggest_win = profit
+        if profit < 0 and (biggest_loss is None or profit < biggest_loss):
+            biggest_loss = profit
 
     return {
         "biggest_win_units": round(biggest_win, 2) if biggest_win is not None else None,

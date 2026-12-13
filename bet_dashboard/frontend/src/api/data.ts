@@ -119,9 +119,16 @@ export async function deleteSlip(id: number): Promise<void> {
     await client.delete(`/slips/${id}`);
 }
 
+export async function cashOutSlip(id: number): Promise<{
+    slip_id: number; cashout_return: number; cashout_profit: number; cashout_at: string;
+}> {
+    const res = await client.post(`/slips/${id}/cash-out`);
+    return res.data;
+}
+
 export async function validateSlips(jobId: string): Promise<{
     checked: number; settled: number; live: number; errors: number;
-    live_data: Array<{ match_name: string; score: string; minute: string; live_odds?: number | null }>;
+    live_data: Array<{ leg_id: number; match_name: string; score: string; minute: string; live_odds?: number | null }>;
     cancelled?: boolean;
 }> {
     const res = await client.post('/slips/validate', { job_id: jobId });

@@ -38,6 +38,7 @@ export interface FinancialsMetrics {
 
     // Footer
     sample_size: number;
+    cashed_out_count: number;
     days_covered: number;
     roi_ci: [number, number] | null;
     this_month_pnl: number | null;
@@ -323,6 +324,7 @@ export function computeFinancials(data: Partial<AnalyticsData> | null | undefine
         biggest_win: biggestWin,
         biggest_loss: biggestLoss,
         sample_size: sampleSize,
+        cashed_out_count: stats?.total_cashed_out_count ?? 0,
         days_covered: daysCovered,
         roi_ci: roiCi,
         this_month_pnl: thisMonthPnl,

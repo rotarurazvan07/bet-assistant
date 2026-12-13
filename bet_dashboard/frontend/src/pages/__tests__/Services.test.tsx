@@ -208,18 +208,39 @@ function serveRows(posts: Array<Record<string, unknown>>) {
 }
 
 describe('Services per-profile scheduler', () => {
-    it('renders the new column headers: Profile | Auto | Time | Daily | Stake | Last generated | Next run | Order', async () => {
+    it('renders CO % between Stake and Last generated', async () => {
         server.use(http.get('/api/services', () => HttpResponse.json(
             makeServicesData({ profile_schedules: ROWS }),
         )));
         render(<Services />);
         await screen.findByText('Per-Profile Scheduling');
-        for (const header of ['Profile', 'Auto', 'Time', 'Daily', 'Stake', 'Last generated', 'Next run', 'Order']) {
-            expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument();
-        }
+        const headers = screen.getAllByRole('columnheader').map(header => header.textContent?.trim());
+        expect(headers).toEqual(['Profile', 'Auto', 'Time', 'Daily', 'Stake', 'CO %', 'Last generated', 'Next run', 'Order']);
         // Old headers gone
         expect(screen.queryByRole('columnheader', { name: 'Units' })).not.toBeInTheDocument();
         expect(screen.queryByRole('columnheader', { name: 'Target Payout' })).not.toBeInTheDocument();
+    });
+
+    it('edits cash-out percentage when auto-generation is enabled', async () => {
+        const posts: Array<Record<string, unknown>> = [];
+        serveRows(posts);
+        render(<Services />);
+        await screen.findByText('Per-Profile Scheduling');
+
+        const threshold = screen.getByLabelText('Cash-out percentage for low');
+        expect(threshold).toHaveValue(100);
+        expect(threshold).toHaveAttribute('min', '0');
+        expect(threshold).toHaveAttribute('max', '100');
+        expect(threshold).toHaveAttribute('step', '1');
+        expect(threshold).not.toBeDisabled();
+
+        fireEvent.change(threshold, { target: { value: '75' } });
+        await waitFor(() => expect(posts).toHaveLength(1), { timeout: 3000 });
+        const rows = posts[0].profile_schedules as Array<Record<string, number | string | boolean | null>>;
+        expect(rows.find(row => row.name === 'low')).toMatchObject({
+            auto_generate: true,
+            cash_out_threshold: 75,
+        });
     });
 
     it('Auto is a real switch (role="switch", aria-checked)', async () => {
@@ -234,16 +255,17 @@ describe('Services per-profile scheduler', () => {
     it('Auto OFF shows "Manual only" labels and "—" for next run; guarded cells are inert', async () => {
         render(<Services />);
         await screen.findByText('Per-Profile Scheduling');
-        // high_risk is auto-off: three "Manual only" labels in its row
+        // high_risk is auto-off: the scheduled settings and CO threshold are manual-only
         const manualLabels = screen.getAllByText('Manual only');
-        expect(manualLabels.length).toBeGreaterThanOrEqual(3);
+        expect(manualLabels.length).toBeGreaterThanOrEqual(4);
+        expect(screen.getByLabelText('Cash-out percentage for high_risk')).toBeDisabled();
         // Next run shows "—" for the auto-off row only
         expect(screen.getAllByText('—').length).toBe(1);
         // Guarded inner cells carry data-gated="off" and inert
         const gatedCells = document.querySelectorAll('.sched-cell-inner[data-gated="off"]');
-        expect(gatedCells.length).toBeGreaterThanOrEqual(3);
+        expect(gatedCells.length).toBeGreaterThanOrEqual(4);
         const inertCells = document.querySelectorAll('.sched-cell-inner[inert]');
-        expect(inertCells.length).toBeGreaterThanOrEqual(3);
+        expect(inertCells.length).toBeGreaterThanOrEqual(4);
     });
 
     it('toggling Auto ON enables the guarded cells (data-gated flips to on)', async () => {
@@ -408,10 +430,10 @@ describe('Services per-profile scheduler', () => {
         }))));
         render(<Services />);
         await screen.findByText('Per-Profile Scheduling');
-        // Scope to the 'p' row and specifically the Last generated cell (6th column)
+        // Scope to the 'p' row and specifically the Last generated cell (7th column)
         // which shows "Generating…" with the sched-spinner
         const pRow = screen.getByText('p').closest('tr')!;
-        const lastGenCell = within(pRow).getAllByRole('cell')[5]; // Last generated is 6th column (0-indexed)
+        const lastGenCell = within(pRow).getAllByRole('cell')[6]; // Last generated is 7th column (0-indexed)
         expect(await within(lastGenCell).findByText('Generating…')).toBeInTheDocument();
         expect(document.querySelector('.sched-spinner')).not.toBeNull();
     });

@@ -133,6 +133,10 @@ class BetLeg:
     predictions: list[dict[str, Any]] = field(default_factory=list)  # Per-source predictions for this leg
     final_score: str | None = None  # Final match score (e.g., "2:1") for settled legs
     odds_history: list[dict[str, Any]] = field(default_factory=list)  # Odds snapshots with timestamps
+    live_odds: float | None = None
+    leg_id: int | None = None
+    live_odds_at: str | None = None
+    live_score_changed_at: str | None = None
 
     def __post_init__(self) -> None:
         """Validate and clamp leg fields after construction."""
@@ -165,7 +169,9 @@ class BetSlip:
     total_odds: float
     units: float
     legs: list[BetLeg] = field(default_factory=list)
-    slip_status: Outcome = Outcome.PENDING
+    slip_status: Outcome | str = Outcome.PENDING
+    cashout_return: float | None = None
+    cashout_at: str | None = None
 
     def __post_init__(self) -> None:
         """Validate and clamp slip fields after construction."""

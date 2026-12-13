@@ -45,7 +45,9 @@ export default function Analytics({ refreshKey }: Props) {
             setData({
                 stats: {
                     total_settled: 0,
+                    total_decided_count: 0,
                     total_won_count: 0,
+                    total_cashed_out_count: 0,
                     win_rate: 0,
                     implied_win_rate: 0,
                     edge: 0,

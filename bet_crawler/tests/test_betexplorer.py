@@ -94,9 +94,11 @@ def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> N
     monkeypatch.setattr(be, "urlopen", fake_urlopen)
     url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
     picks = [
+        (MarketKey.HOME, MarketType.RESULT),
         (MarketKey.AWAY, MarketType.RESULT),
         (MarketKey.BTTS_YES, MarketType.BTTS),
         (MarketKey.DC_X2, MarketType.DOUBLE_CHANCE),
+        (MarketKey.OVER_25, MarketType.OVER_UNDER_25),
         (MarketKey.UNDER_25, MarketType.OVER_UNDER_25),
     ]
 
@@ -106,9 +108,11 @@ def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> N
     assert result.score == "1:0"
     assert result.minute == "36'"
     assert result.live_odds == {
+        (MarketKey.HOME, MarketType.RESULT): 2.25,
         (MarketKey.AWAY, MarketType.RESULT): 3.6,
         (MarketKey.BTTS_YES, MarketType.BTTS): 2.34,
         (MarketKey.DC_X2, MarketType.DOUBLE_CHANCE): 1.65,
+        (MarketKey.OVER_25, MarketType.OVER_UNDER_25): 1.85,
         (MarketKey.UNDER_25, MarketType.OVER_UNDER_25): 1.95,
     }
     request, timeout = requests[0]
@@ -143,6 +147,45 @@ def test_fetch_live_match_data_returns_final_score_without_minute(monkeypatch) -
     assert result.score == "2:1"
     assert result.minute is None
     assert result.live_odds == {}
+
+
+def test_fetch_live_match_data_falls_back_to_confirmed_ended_match_page(monkeypatch) -> None:
+    event_id = "nBhkIVye"
+    ended_page = f"""
+        <script type="application/ld+json">
+            {{"@type":"SportsEvent","url":"https://www.betexplorer.com/football/spain/laliga/malaga-barcelona/{event_id}/","eventStatus":"https://schema.org/EventEnded"}}
+        </script>
+        <span id="js-score">0:6</span>
+    """
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request.full_url)
+        if "live-results.php" in request.full_url:
+            return _FakeResponse(b'{"events":[]}')
+        return _FakeResponse(ended_page.encode())
+
+    monkeypatch.setattr(be, "urlopen", fake_urlopen)
+    url = f"https://www.betexplorer.com/football/spain/laliga/malaga-barcelona/{event_id}/"
+
+    result = be.fetch_live_match_data(url, [], timeout=1)
+
+    assert result is not None
+    assert result.score == "0:6"
+    assert result.minute is None
+    assert len(requests) == 2
+
+
+def test_fetch_live_match_data_does_not_settle_unfinished_page() -> None:
+    event_id = "nBhkIVye"
+    html = f"""
+        <script type="application/ld+json">
+            {{"@type":"SportsEvent","url":"https://www.betexplorer.com/football/spain/laliga/malaga-barcelona/{event_id}/","eventStatus":"https://schema.org/EventScheduled"}}
+        </script>
+        <span id="js-score">0:0</span>
+    """
+
+    assert be._finished_score_from_page(html, event_id) is None
 
 
 def test_fetch_live_match_data_does_not_treat_unfinished_score_as_final(monkeypatch) -> None:
@@ -186,6 +229,30 @@ def test_fetch_live_match_data_never_returns_a_finished_minute_for_live_events(m
 
     assert result is not None
     assert result.minute == "LIVE"
+
+
+@pytest.mark.parametrize("raw_minute", [0, "0"])
+def test_fetch_live_match_data_maps_zero_minute_to_half_time(monkeypatch, raw_minute) -> None:
+    event_id = "Uk44Jhpn"
+    payload = {"events": {event_id: {"finished": 0, "live_bet": "y", "score": "0:1", "minute": raw_minute}}}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    url = f"https://www.betexplorer.com/football/italy/serie-a/como-bologna/{event_id}/"
+
+    result = be.fetch_live_match_data(url, [], timeout=1)
+
+    assert result is not None
+    assert result.minute == "HT"
 
 
 class TestDiscovery:

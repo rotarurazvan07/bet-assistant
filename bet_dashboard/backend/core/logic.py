@@ -17,7 +17,9 @@ import pandas as pd
 
 # Import analytics utilities
 from core.analytics_utils import (
+    _get_realized_profit,
     _get_status_value,
+    _is_financially_settled,
     calculate_biggest_win_loss,
     calculate_initial_bankroll,
     calculate_kelly_recommendation,
@@ -34,6 +36,7 @@ from scrape_kit import SettingsManager, configure
 from bet_crawler.live_data_provider import fetch_betexplorer_live_data
 from bet_framework.BetAssistant import BetAssistant, BetSlipConfig
 from bet_framework.core import leagues
+from bet_framework.core.cashout import CashoutThresholdNotMet, estimate_cashout
 from bet_framework.core.Slip import CandidateLeg
 from bet_framework.MatchesManager import MatchesManager
 
@@ -102,7 +105,9 @@ def _daily_pnl_and_sharpe(settled) -> tuple[dict[str, float], float | None]:
     daily_pnl: dict[str, float] = {}
     for s in settled:
         day = s.date_generated[:10]
-        pnl = (s.total_odds - 1) * s.units if _get_status_value(s.slip_status) == "Won" else -s.units
+        pnl = _get_realized_profit(s)
+        if pnl is None:
+            continue
         daily_pnl[day] = daily_pnl.get(day, 0.0) + pnl
 
     sharpe_ratio: float | None = None
@@ -115,9 +120,9 @@ def _daily_pnl_and_sharpe(settled) -> tuple[dict[str, float], float | None]:
 
 
 def _partition_slips(slips):
-    """Split slips into (settled, won, pending) buckets by status."""
-    settled = [s for s in slips if _get_status_value(s.slip_status) in ("Won", "Lost")]
-    won = [s for s in settled if _get_status_value(s.slip_status) == "Won"]
+    """Split financially settled slips from outcome wins and pending predictions."""
+    settled = [s for s in slips if _is_financially_settled(s)]
+    won = [s for s in slips if _get_status_value(s.slip_status) == "Won"]
     pending = [s for s in slips if _get_status_value(s.slip_status) == "Pending"]
     return settled, won, pending
 
@@ -550,6 +555,8 @@ class AppLogic:
         * ``generate_hour``/``generate_minute`` report ``None`` when the
           profile has no window of its own (the UI shows a "--" placeholder;
           no fabricated 08:00).
+        * ``cash_out_threshold`` reports 100 for legacy profiles whose cash-out
+          toggle was off; enabled profiles retain their saved threshold.
 
         Computed scheduler state is reported alongside the persisted values:
         ``last_generated_at``/``last_run_status``/``last_run_error`` come from
@@ -566,6 +573,11 @@ class AppLogic:
         for name, cfg in (self._settings.get("profiles") or {}).items():
             active = _profile_is_active(cfg)
             entry = last_run_by_profile.get(name) or {}
+            cash_out_threshold = cfg.get("cash_out_threshold")
+            if "cash_out" in cfg and not cfg.get("cash_out"):
+                cash_out_threshold = 100.0
+            elif cash_out_threshold is None:
+                cash_out_threshold = 90.0 if cfg.get("cash_out") else 100.0
             rows.append(
                 {
                     "name": name,
@@ -576,6 +588,7 @@ class AppLogic:
                     # Services-tab scope: payout defaults to 1 like units, so the
                     # row (and, after the next save, the YAML) never carries null.
                     "target_payout": cfg.get("target_payout") if cfg.get("target_payout") is not None else 1.0,
+                    "cash_out_threshold": cash_out_threshold,
                     # Persisted stake_mode wins; fall back to inferring from which
                     # field has a value (legacy profiles have no stake_mode on disk).
                     "stake_mode": cfg.get("stake_mode") or ("payout" if (cfg.get("target_payout") or 0) > 0 else "units"),
@@ -656,6 +669,10 @@ class AppLogic:
                 cfg["units"] = row["units"]
             if row.get("target_payout") is not None:
                 cfg["target_payout"] = row["target_payout"]
+            if row.get("cash_out_threshold") is not None:
+                threshold = float(row["cash_out_threshold"])
+                cfg["cash_out_threshold"] = threshold
+                cfg["cash_out"] = threshold < 100
             # Services-tab scope only: both stake fields always land on disk as
             # real numbers (default 1, like units) — a null payout is never
             # persisted through this path. Other write paths (Smart Builder)
@@ -1070,24 +1087,29 @@ class AppLogic:
         """Return aggregate slip statistics for the current filters."""
         slips = self.get_slips(profile, date_from, date_to)
         settled, won, pending = _partition_slips(slips)
+        decided = [s for s in slips if _get_status_value(s.slip_status) in ("Won", "Lost")]
+        cashed_out = [s for s in slips if s.cashout_return is not None]
         staked_settled = [s for s in settled if s.units > 0]
-        staked_won = [s for s in won if s.units > 0]
-        staked_pending = [s for s in pending if s.units > 0]
+        staked_pending = [s for s in pending if s.units > 0 and s.cashout_return is None]
         open_exposure = round(sum(s.units for s in staked_pending), 2)
 
         n_settled = len(settled)
+        n_decided = len(decided)
+        n_cashed_out = len(cashed_out)
         n_won = len(won)
         stakes = sum(s.units for s in staked_settled)
-        gross_return = sum(s.total_odds * s.units for s in staked_won)
+        gross_return = sum(s.units + (_get_realized_profit(s) or 0) for s in staked_settled)
         net_profit = gross_return - stakes
         initial_bankroll = calculate_initial_bankroll(staked_settled)
         bankroll = round(initial_bankroll + net_profit, 2) if initial_bankroll is not None else None
-        actual_win_rate = round((n_won / n_settled * 100) if n_settled else 0.0, 2)
+        actual_win_rate = round((n_won / n_decided * 100) if n_decided else 0.0, 2)
 
         # ── New value metrics ────────────────────────────────────────────────
-        avg_odds = round(sum(s.total_odds for s in settled) / n_settled, 3) if n_settled else 0.0
+        avg_odds = round(sum(s.total_odds for s in decided) / n_decided, 3) if n_decided else 0.0
         implied_win_rate = round(
-            (sum(1.0 / s.total_odds for s in settled if s.total_odds > 0) / n_settled * 100) if n_settled else 0.0,
+            (sum(1.0 / s.total_odds for s in decided if s.total_odds > 0) / n_decided * 100)
+            if n_decided
+            else 0.0,
             2,
         )
 
@@ -1106,7 +1128,7 @@ class AppLogic:
         best_day_pnl = max(daily_pnl.values()) if daily_pnl else None
         worst_day_pnl = min(daily_pnl.values()) if daily_pnl else None
 
-        kelly_rec = calculate_kelly_recommendation(n_won, n_settled, avg_odds, gross_return)
+        kelly_rec = calculate_kelly_recommendation(n_won, n_decided, avg_odds, gross_return)
         edge_analysis = get_rolling_edge_trend(settled)
 
         # ── New advanced metrics ───────────────────────────────────────────────
@@ -1120,7 +1142,9 @@ class AppLogic:
 
         return {
             "total_settled": n_settled,
+            "total_decided_count": n_decided,
             "total_won_count": n_won,
+            "total_cashed_out_count": n_cashed_out,
             "win_rate": actual_win_rate,
             "implied_win_rate": implied_win_rate,
             "edge": edge,
@@ -1186,8 +1210,8 @@ class AppLogic:
         from core.analytics_utils import calculate_correlation_data
 
         slips = self.get_slips(profile or "all", date_from, date_to)
-        settled = [s for s in slips if self._get_status_value(s.slip_status) in ("Won", "Lost")]
-        return calculate_correlation_data(settled)
+        decided_slips = [s for s in slips if self._get_status_value(s.slip_status) in ("Won", "Lost")]
+        return calculate_correlation_data(decided_slips)
 
     # ── Builder ──────────────────────────────────────────────────────────[...]
 
@@ -1223,8 +1247,10 @@ class AppLogic:
                 progress_callback=broadcast_progress,
                 cancel_event=cancel_event,
             )
+            if not result.cancelled:
+                self._cash_out_due_profiles()
             live_data = {
-                item.match_name: {
+                str(item.leg_id): {
                     "score": item.score,
                     "minute": item.minute,
                     "live_odds": item.live_odds,
@@ -1293,6 +1319,51 @@ class AppLogic:
         slip_id = self.save_slip(profile, legs, units)
         self._broadcast_slips_updated()
         return slip_id
+
+    def cash_out_slip_and_broadcast(self, slip_id: int) -> dict[str, float | str]:
+        """Settle a slip manually and broadcast the updated slip list."""
+        result = self._assistant.cash_out_slip(slip_id)
+        self._broadcast_slips_updated()
+        return result
+
+    def _cash_out_due_profiles(self) -> None:
+        """Automatically settle open slips whose profile threshold is reached."""
+        profiles = self._settings.get("profiles") or {}
+        for slip in self.get_slips():
+            if self._get_status_value(slip.slip_status) not in ("Pending", "Live"):
+                continue
+            if slip.cashout_return is not None:
+                continue
+            config = profiles.get(slip.profile) or {}
+            if "cash_out" in config and not config.get("cash_out"):
+                continue
+            raw_threshold = config.get("cash_out_threshold")
+            if raw_threshold is None:
+                raw_threshold = 90.0 if config.get("cash_out") else 100.0
+            threshold = float(raw_threshold)
+            if not math.isfinite(threshold) or not 0 <= threshold <= 100:
+                raise ValueError(f"Invalid cash-out threshold for profile '{slip.profile}'")
+            if threshold >= 100:
+                continue
+            if estimate_cashout(
+                float(slip.total_odds),
+                float(slip.units),
+                [
+                    {
+                        "status": self._get_status_value(leg.status),
+                        "odds": leg.odds,
+                        "live_odds": leg.live_odds,
+                        "live_odds_at": leg.live_odds_at,
+                        "live_score_changed_at": leg.live_score_changed_at,
+                    }
+                    for leg in slip.legs
+                ],
+            ) is None:
+                continue
+            try:
+                self._assistant.cash_out_slip(slip.slip_id, threshold_pct=threshold)
+            except CashoutThresholdNotMet:
+                continue
 
     def delete_slip_and_broadcast(self, slip_id: int) -> None:
         """Delete a slip and broadcast the update over WS."""

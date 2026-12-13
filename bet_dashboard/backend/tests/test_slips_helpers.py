@@ -4,7 +4,7 @@ Covers validate_manual_leg, _dict_to_candidate_leg, _leg_to_dict,
 _slip_to_dict, _enum_or_str at branch level (no HTTP layer).
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -243,6 +243,28 @@ class TestLegAndSlipSerialization:
             predictions=[],
         )
         assert _leg_to_dict(leg)["datetime"] == "2030-01-01 20:00"
+
+    def test_live_odds_hidden_until_score_cooldown_expires(self) -> None:
+        now = datetime.now(timezone.utc)
+        leg = SimpleNamespace(
+            match_name="A",
+            datetime=None,
+            market="home",
+            market_type="result",
+            odds=2.0,
+            status="Live",
+            result_url="https://x.com",
+            league="L",
+            predictions=[],
+            live_odds=1.8,
+            live_score_changed_at=(now - timedelta(minutes=2)).isoformat(),
+            live_odds_at=now.isoformat(),
+        )
+
+        assert _leg_to_dict(leg)["live_odds"] is None
+
+        leg.live_score_changed_at = (now - timedelta(minutes=4)).isoformat()
+        assert _leg_to_dict(leg)["live_odds"] == 1.8
 
     def test_slip_to_dict_enum_status(self) -> None:
         slip = SimpleNamespace(

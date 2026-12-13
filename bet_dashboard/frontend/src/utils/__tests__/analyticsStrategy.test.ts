@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computeStrategy } from '../analyticsStrategy';
 import type { AnalyticsData } from '../../types';
+import { makeSlipStats } from '../../test/factories';
 
 describe('computeStrategy', () => {
     it('computes edge and actual-vs-implied win rate pairs', () => {
@@ -76,6 +77,25 @@ describe('computeStrategy', () => {
         const res = computeStrategy(data);
         expect(res.is_low_sample).toBe(true);
         expect(res.variance_verdict).toContain('Small Sample');
+    });
+
+    it('excludes cashed-out slips from binary win-rate sample size', () => {
+        const data: Partial<AnalyticsData> = {
+            stats: makeSlipStats({
+                total_settled: 12,
+                total_decided_count: 10,
+                total_won_count: 5,
+                total_cashed_out_count: 2,
+                win_rate: 50,
+                implied_win_rate: 50,
+            }),
+        };
+
+        const res = computeStrategy(data);
+        expect(res.sample_size).toBe(10);
+        expect(res.expected_wins).toBe(5);
+        expect(res.actual_wins).toBe(5);
+        expect(res.variance_z).toBe(0);
     });
 
     it('computes luck vs skill binomial variance z-score on sufficient sample', () => {

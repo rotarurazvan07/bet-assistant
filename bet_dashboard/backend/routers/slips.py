@@ -12,6 +12,7 @@ from utils.json_utils import sanitize_floats
 from utils.profile_utils import get_profile_params
 
 from bet_framework.core.Slip import CandidateLeg
+from bet_framework.core.cashout import estimate_cashout, is_live_quote_usable
 from bet_framework.core.utils import is_valid_url
 from bet_framework.markets.enums import MarketKey, MarketType
 from bet_framework.markets.views import ALLOWED_MARKET_KEYS as ALLOWED_MARKETS
@@ -99,7 +100,11 @@ def validate_manual_leg(leg: dict, logic) -> dict:
 
 def _leg_to_dict(leg) -> dict:
     """Convert a BetLeg into a response dict."""
+    live_odds = getattr(leg, "live_odds", None)
+    live_odds_at = getattr(leg, "live_odds_at", None)
+    live_score_changed_at = getattr(leg, "live_score_changed_at", None)
     return {
+        "leg_id": getattr(leg, "leg_id", None),
         "match_name": leg.match_name,
         "datetime": leg.datetime.isoformat()
         if hasattr(leg.datetime, "isoformat")
@@ -114,6 +119,10 @@ def _leg_to_dict(leg) -> dict:
         "league": leg.league,
         "predictions": leg.predictions,
         "odds_history": getattr(leg, "odds_history", []),
+        "live_odds": live_odds
+        if _enum_or_str(leg.status) == "Live"
+        and is_live_quote_usable(live_odds, live_score_changed_at, live_odds_at)
+        else None,
     }
 
 
@@ -123,6 +132,22 @@ def _slip_to_dict(slip) -> dict:
     status_val = slip.slip_status
     status_val = status_val.value if hasattr(status_val, "value") else str(status_val)
 
+    estimate = None
+    if status_val in ("Pending", "Live"):
+        estimate = estimate_cashout(
+            float(slip.total_odds),
+            float(slip.units),
+            [
+                {
+                    "status": _enum_or_str(leg.status),
+                    "odds": leg.odds,
+                    "live_odds": getattr(leg, "live_odds", None),
+                    "live_odds_at": getattr(leg, "live_odds_at", None),
+                    "live_score_changed_at": getattr(leg, "live_score_changed_at", None),
+                }
+                for leg in slip.legs
+            ],
+        )
     return {
         "slip_id": slip.slip_id,
         "date_generated": slip.date_generated,
@@ -130,6 +155,10 @@ def _slip_to_dict(slip) -> dict:
         "total_odds": slip.total_odds,
         "units": slip.units,
         "slip_status": status_val,
+        "cashout_return": getattr(slip, "cashout_return", None),
+        "cashout_at": getattr(slip, "cashout_at", None),
+        "cashout_value": estimate["cashout_value"] if estimate and slip.cashout_return is None else None,
+        "estimated_chance": estimate["estimated_chance"] if estimate else None,
         "legs": [_leg_to_dict(leg) for leg in slip.legs],
     }
 
@@ -366,6 +395,19 @@ def delete_slip(request: Request, slip_id: int):
     return {"deleted": slip_id}
 
 
+@router.post("/{slip_id}/cash-out")
+def cash_out_slip(request: Request, slip_id: int):
+    """Settle an open slip at its latest estimated cash-out value."""
+    app = _get(request)
+    try:
+        result = app.cash_out_slip_and_broadcast(slip_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Slip {slip_id} not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"slip_id": slip_id, **result}
+
+
 @router.post("/validate")
 def validate_slips(request: Request, body: dict[str, str] | None = Body(default=None)):
     """Validate pending slips and return live scores with selected live odds."""
@@ -379,6 +421,7 @@ def validate_slips(request: Request, body: dict[str, str] | None = Body(default=
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     live = [
         {
+            "leg_id": item.leg_id,
             "match_name": item.match_name,
             "score": item.score,
             "minute": item.minute,

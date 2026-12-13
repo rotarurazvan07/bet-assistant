@@ -18,7 +18,7 @@ Plus 5 complex integration scenarios at the bottom.
 import contextlib
 import math
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -26,6 +26,8 @@ import pytest
 
 from bet_framework.BetAssistant import MARKET_MAP, BetAssistant
 from bet_framework.core.consensus import calc_consensus
+from bet_framework.core.cashout import CashoutThresholdNotMet, is_live_quote_usable
+from bet_framework.core.live_data import LiveMatchData
 from bet_framework.core.outcomes import determine_outcome, parse_score
 from bet_framework.core.scoring import (
     apply_odds_movement_adjustment,
@@ -70,6 +72,167 @@ def test_candidate_market_map_matches_canonical_catalog() -> None:
     }
     canonical = {(spec.cons_key, spec.odds_key, spec.key) for spec in MARKET_CATALOG}
     assert configured == canonical
+
+
+def test_cash_out_uses_live_odds_and_keeps_won_legs_locked(ba) -> None:
+    legs = [
+        CandidateLeg(
+            match_name=f"Match {index}",
+            datetime=DT_BASE,
+            market=MarketKey.HOME,
+            market_type=MarketType.RESULT,
+            consensus=75,
+            odds=2.0,
+            result_url=f"https://example.com/cashout/{index}",
+            sources=3,
+        )
+        for index in range(2)
+    ]
+    slip_id = ba.save_slip("cashout", legs, units=1.0)
+    leg_rows = ba.fetch_rows("SELECT leg_id FROM legs WHERE slip_id = ? ORDER BY leg_id", (slip_id,))
+    ba.update_leg(leg_rows[0]["leg_id"], Outcome.WON)
+    ba.update_leg(leg_rows[1]["leg_id"], Outcome.LIVE)
+    score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+    ba.conn.execute(
+        "UPDATE legs SET live_score_changed_at = ? WHERE leg_id = ?",
+        (score_changed_at, leg_rows[1]["leg_id"]),
+    )
+    ba.conn.commit()
+    ba.update_live_odds(leg_rows[1]["leg_id"], 1.5)
+
+    with pytest.raises(CashoutThresholdNotMet):
+        ba.cash_out_slip(slip_id, threshold_pct=70)
+    result = ba.cash_out_slip(slip_id, threshold_pct=55)
+
+    assert result["cashout_return"] == pytest.approx(4.0 / 1.5)
+    slip = ba.get_slips()[0]
+    assert slip.slip_status == "Live"
+    assert slip.cashout_return == pytest.approx(4.0 / 1.5)
+    assert slip.legs[1].live_odds == 1.5
+    live_slips, live_total, _ = ba.get_slips_page(live_only=True)
+    assert live_total == 1
+    assert live_slips[0].cashout_return == pytest.approx(4.0 / 1.5)
+    open_slips, open_total, _ = ba.get_slips_page(hide_settled=True)
+    assert open_total == 1
+    assert open_slips[0].slip_status == "Live"
+
+    daily = ba.get_daily_slip_pnl("2000-01-01", "2099-12-31")
+    assert daily[0]["wins"] == 0
+    assert daily[0]["losses"] == 0
+    assert daily[0]["net_profit"] == pytest.approx(4.0 / 1.5 - 1.0)
+
+    ba._live_data_provider = lambda *_args, **_kwargs: LiveMatchData(score="0:1", minute=None, live_odds={})
+    report = ba.validate_slips()
+    assert len(report.settled) == 1
+    resolved_slip = ba.get_slips()[0]
+    assert resolved_slip.slip_status == "Lost"
+    assert resolved_slip.cashout_return == pytest.approx(4.0 / 1.5)
+    daily = ba.get_daily_slip_pnl("2000-01-01", "2099-12-31")
+    assert daily[0]["wins"] == 0
+    assert daily[0]["losses"] == 1
+    assert daily[0]["net_profit"] == pytest.approx(4.0 / 1.5 - 1.0)
+
+
+def test_cash_out_threshold_is_a_percentage_of_potential_profit(ba) -> None:
+    leg = CandidateLeg(
+        match_name="Live match",
+        datetime=DT_BASE,
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        consensus=75,
+        odds=2.0,
+        result_url="https://example.com/cashout-threshold",
+        sources=3,
+    )
+    slip_id = ba.save_slip("cashout", [leg], units=1.0)
+    leg_id = ba.fetch_rows("SELECT leg_id FROM legs WHERE slip_id = ?", (slip_id,))[0]["leg_id"]
+    ba.update_leg(leg_id, Outcome.LIVE)
+    score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+    ba.conn.execute(
+        "UPDATE legs SET live_score_changed_at = ? WHERE leg_id = ?",
+        (score_changed_at, leg_id),
+    )
+    ba.conn.commit()
+    ba.update_live_odds(leg_id, 10 / 9)
+
+    with pytest.raises(CashoutThresholdNotMet):
+        ba.cash_out_slip(slip_id, threshold_pct=81)
+    result = ba.cash_out_slip(slip_id, threshold_pct=80)
+
+    assert result["cashout_return"] == pytest.approx(1.8)
+
+
+def test_live_score_change_restarts_cashout_cooldown(ba) -> None:
+    leg = CandidateLeg(
+        match_name="Live match",
+        datetime=DT_BASE,
+        market=MarketKey.HOME,
+        market_type=MarketType.RESULT,
+        consensus=75,
+        odds=2.0,
+        result_url="https://example.com/live-score",
+        sources=3,
+    )
+    slip_id = ba.save_slip("cashout", [leg])
+    leg_id = ba.fetch_rows("SELECT leg_id FROM legs WHERE slip_id = ?", (slip_id,))[0]["leg_id"]
+
+    ba.update_live_leg(leg_id, "0:0")
+    ba.update_live_odds(leg_id, 2.0)
+    original = ba.fetch_rows(
+        "SELECT live_odds, live_odds_at, live_score_changed_at FROM legs WHERE leg_id = ?",
+        (leg_id,),
+    )[0]
+    assert not is_live_quote_usable(
+        original["live_odds"],
+        original["live_score_changed_at"],
+        original["live_odds_at"],
+    )
+
+    ba.update_live_leg(leg_id, "1:0")
+    changed = ba.fetch_rows(
+        "SELECT final_score, live_odds, live_odds_at, live_score_changed_at FROM legs WHERE leg_id = ?",
+        (leg_id,),
+    )[0]
+    assert changed["final_score"] == "1:0"
+    assert changed["live_score_changed_at"] >= original["live_score_changed_at"]
+    assert not is_live_quote_usable(
+        changed["live_odds"],
+        changed["live_score_changed_at"],
+        changed["live_odds_at"],
+    )
+
+
+def test_cashed_out_away_pick_resolves_won_after_final_whistle(ba) -> None:
+    leg = CandidateLeg(
+        match_name="Malaga vs Barcelona",
+        datetime=DT_BASE,
+        market=MarketKey.AWAY,
+        market_type=MarketType.RESULT,
+        consensus=80,
+        odds=1.14,
+        result_url="https://example.com/malaga-barcelona",
+        sources=3,
+    )
+    slip_id = ba.save_slip("manual", [leg])
+    leg_id = ba.fetch_rows("SELECT leg_id FROM legs WHERE slip_id = ?", (slip_id,))[0]["leg_id"]
+    ba.update_live_leg(leg_id, "0:0")
+    score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+    ba.conn.execute(
+        "UPDATE legs SET live_score_changed_at = ? WHERE leg_id = ?",
+        (score_changed_at, leg_id),
+    )
+    ba.conn.commit()
+    ba.update_live_odds(leg_id, 1.14)
+    cashout = ba.cash_out_slip(slip_id)
+
+    ba._live_data_provider = lambda *_args, **_kwargs: LiveMatchData(score="0:6", minute=None, live_odds={})
+    report = ba.validate_slips()
+    slip = ba.get_slips()[0]
+
+    assert report.settled[0].outcome == Outcome.WON
+    assert slip.slip_status == Outcome.WON
+    assert slip.legs[0].status == Outcome.WON
+    assert slip.cashout_return == cashout["cashout_return"]
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1018,6 +1181,11 @@ class TestGetExcludedUrls:
 # ── _rows_to_slips ────────────────────────────────────────────────────────────
 
 
+def _with_cashout_fields(rows):
+    """Adapt legacy raw-row fixtures to the current SQL projection."""
+    return [(*row[:5], None, None, index + 1, *row[5:], None, None, None) for index, row in enumerate(rows)]
+
+
 class TestRowsToSlips:
     def test_missing_units_are_treated_as_paper_trading(self) -> None:
         rows = [
@@ -1041,7 +1209,7 @@ class TestRowsToSlips:
             ),
         ]
 
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
 
         assert slips[0].units == 0.0
         assert slips[0].slip_status == Outcome.WON
@@ -1085,9 +1253,10 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert len(slips) == 1
         assert len(slips[0].legs) == 2
+        assert [leg.leg_id for leg in slips[0].legs] == [1, 2]
 
     def test_normal_status_pending(self) -> None:
         rows = [
@@ -1110,7 +1279,7 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert slips[0].slip_status == Outcome.PENDING
 
     def test_normal_status_won(self) -> None:
@@ -1134,7 +1303,7 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert slips[0].slip_status == Outcome.WON
 
     def test_normal_status_lost(self) -> None:
@@ -1176,7 +1345,7 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert slips[0].slip_status == Outcome.LOST
 
     def test_normal_status_live(self) -> None:
@@ -1218,7 +1387,7 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert slips[0].slip_status == Outcome.LIVE
 
     def test_edge_multiple_slips(self) -> None:
@@ -1260,7 +1429,7 @@ class TestRowsToSlips:
                 None,
             ),
         ]
-        slips = BetAssistant._rows_to_slips(rows)
+        slips = BetAssistant._rows_to_slips(_with_cashout_fields(rows))
         assert len(slips) == 2
 
 

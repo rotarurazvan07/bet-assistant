@@ -100,6 +100,17 @@ def save_profile(request: Request, body: ProfileIn):
     data["min_legs_fill_ratio"] = body.min_legs_fill_ratio
     for key, value in existing.items():
         data.setdefault(key, value)
+    existing_cash_out_threshold = existing.get("cash_out_threshold")
+    cash_out_enabled = (
+        bool(existing["cash_out"])
+        if "cash_out" in existing
+        else isinstance(existing_cash_out_threshold, (int, float)) and existing_cash_out_threshold < 100
+    )
+    data["cash_out"] = cash_out_enabled
+    data["cash_out_threshold"] = existing.get(
+        "cash_out_threshold",
+        90.0 if cash_out_enabled else 100.0,
+    )
     # Runtime-only keys (date_from/date_to/excluded_urls) are Build-page
     # filters and must never be persisted into profile YAML.
     for k in _RUNTIME_ONLY:

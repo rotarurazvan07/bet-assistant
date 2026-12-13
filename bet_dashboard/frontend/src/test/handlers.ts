@@ -41,7 +41,7 @@ export const handlers = [
     http.delete('/api/slips/:id', () => HttpResponse.json({ ok: true })),
     http.post('/api/slips/validate', () => HttpResponse.json({
         checked: 3, settled: 2, live: 1, errors: 0,
-        live_data: [{ match_name: 'A vs B', score: '1:0', minute: "63'" }],
+        live_data: [{ leg_id: 1, match_name: 'A vs B', score: '1:0', minute: "63'" }],
     })),
     http.post('/api/slips/generate', () => HttpResponse.json({ generated: 2, by_profile: { low: 1, medium: 1 } })),
 

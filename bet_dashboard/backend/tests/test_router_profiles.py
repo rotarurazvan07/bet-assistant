@@ -123,6 +123,19 @@ class TestSaveProfile:
         # legacy auto-generation profile keeps its schedule across a builder save.
         assert "run_daily_count" not in written
         assert written["balance_decay"] == "linear"
+        assert written["cash_out"] is False
+        assert written["cash_out_threshold"] == 100.0
+
+    def test_builder_save_preserves_services_owned_cash_out_settings(self, client, fake_app) -> None:
+        fake_app.settings.get.return_value = {"safe": {"cash_out": True, "cash_out_threshold": 83}}
+        response = client.post(
+            BASE,
+            json={"name": "safe", "cash_out": False, "cash_out_threshold": 100},
+        )
+        assert response.status_code == 200
+        written = fake_app.settings.write.call_args[0][1]
+        assert written["cash_out"] is True
+        assert written["cash_out_threshold"] == 83
 
 
 class TestDeleteProfile:
