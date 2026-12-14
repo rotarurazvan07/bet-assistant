@@ -271,7 +271,7 @@ export default function Services() {
 
     const now = data.server_time ? new Date(data.server_time) : new Date();
 
-    const HEADERS = ['Profile', 'Auto', 'Time', 'Daily', 'Stake', 'Last generated', 'Next run', 'Order'];
+    const HEADERS = ['Profile', 'Auto', 'Time', 'Daily', 'Stake', 'CO %', 'Last generated', 'Next run', 'Order'];
 
     return (
         <div>
@@ -310,7 +310,7 @@ export default function Services() {
                     <h1 className="font-display font-bold text-xl" style={{ color: 'var(--text-bright)' }}>
                         Per-Profile Scheduling
                         <TooltipIcon
-                            text="Each profile generates at its own time. Auto ON means the profile builds automatically at that time; Daily is how many slips it builds per day; Stake is the units or target payout per slip. Auto OFF keeps your settings but builds nothing (Manual only). Order decides which profile generates first when run times coincide. Changes save automatically."
+                            text="Each profile generates at its own time. Auto ON means the profile builds automatically at that time; Daily is how many slips it builds per day; Stake is the units or target payout per slip. CO % is the share of potential profit required for automatic cash-out; 100% disables automatic cash-out. Manual cash-out remains available on Track. Auto OFF keeps your settings but builds nothing (Manual only). Order decides which profile generates first when run times coincide. Changes save automatically."
                             align="right"
                         />
                     </h1>
@@ -488,6 +488,24 @@ export default function Services() {
                                                                 disabled={!autoOn}
                                                                 className="w-24"
                                                                 onChange={(n) => patchStakeValue(i, n)}
+                                                            />
+                                                        </div>
+                                                        <span className="sched-manual-label" data-gated={gated} aria-hidden={autoOn}>Manual only</span>
+                                                    </div>
+                                                </td>
+                                                {/* Automatic cash-out threshold — gated with profile automation. */}
+                                                <td className="py-2 pr-3">
+                                                    <div className="sched-cell" data-stagger="3">
+                                                        <div className="sched-cell-inner" data-gated={gated} inert={!autoOn || undefined} aria-hidden={!autoOn}>
+                                                            <NumberField
+                                                                label={`Cash-out percentage for ${row.name}`}
+                                                                min={0}
+                                                                max={100}
+                                                                step={1}
+                                                                value={row.cash_out_threshold}
+                                                                onChange={(n) => patchRow(i, { cash_out_threshold: Math.round(n) })}
+                                                                disabled={!autoOn}
+                                                                className="w-16"
                                                             />
                                                         </div>
                                                         <span className="sched-manual-label" data-gated={gated} aria-hidden={autoOn}>Manual only</span>

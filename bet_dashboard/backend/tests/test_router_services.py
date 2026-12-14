@@ -168,13 +168,31 @@ class TestSaveSettings:
 
     def test_save_settings_persists_profile_schedules_only(self, services_client) -> None:
         tc, mock = services_client
-        rows = [{"name": "low", "auto_generate": True, "generate_hour": 9, "generate_minute": 15}]
+        rows = [
+            {
+                "name": "low",
+                "auto_generate": True,
+                "generate_hour": 9,
+                "generate_minute": 15,
+                "cash_out_threshold": 75,
+            }
+        ]
         r = tc.post(f"{BASE}/settings", json={"profile_schedules": rows})
         assert r.status_code == 200
         echoed = r.json()["profile_schedules"][0]
         assert {k: echoed[k] for k in rows[0]} == rows[0]
         sent = mock.save_profile_schedules.call_args[0][0]
         assert sent[0]["name"] == "low" and sent[0]["generate_hour"] == 9
+        assert sent[0]["cash_out_threshold"] == 75
+
+    def test_save_settings_rejects_cash_out_threshold_outside_range(self, services_client) -> None:
+        tc, mock = services_client
+        r = tc.post(
+            f"{BASE}/settings",
+            json={"profile_schedules": [{"name": "low", "cash_out_threshold": 101}]},
+        )
+        assert r.status_code == 422
+        mock.save_profile_schedules.assert_not_called()
 
     def test_save_settings_legacy_hour_only_body_rejected(self, services_client) -> None:
         tc, mock = services_client

@@ -55,7 +55,7 @@ export default function FinancialsSection({
                 : 'n/a',
             sub: typeof metrics.net_profit_30d_change === 'number'
                 ? `${metrics.net_profit_30d_change >= 0 ? '+' : ''}${metrics.net_profit_30d_change.toFixed(2)}U (last 30d)`
-                : `${metrics.sample_size ?? 0} settled slips`,
+                : `${metrics.sample_size ?? 0} settled slips${metrics.cashed_out_count ? ` · ${metrics.cashed_out_count} cashed out` : ''}`,
             color: (metrics.net_profit ?? 0) > 0 ? 'var(--win)' : (metrics.net_profit ?? 0) < 0 ? 'var(--loss)' : 'var(--text-bright)',
             tip: 'Total net profit across all settled bets in units.',
             highlight: true,
@@ -164,7 +164,7 @@ export default function FinancialsSection({
     const quickviewFooter = (
         <>
             <div className="flex items-center gap-4 flex-wrap">
-                <span>Sample: <strong className="text-[var(--text-bright)]">{metrics.sample_size ?? 0}</strong> bets ({metrics.history_days ?? 0} days)</span>
+                <span>Sample: <strong className="text-[var(--text-bright)]">{metrics.sample_size ?? 0}</strong> settled slips ({metrics.cashed_out_count} cashed out, {metrics.history_days ?? 0} days)</span>
                 {metrics.roi_ci && (
                     <span>
                         ROI 95% CI: <strong className="text-[var(--text-bright)]">[{metrics.roi_ci[0]}%, {metrics.roi_ci[1]}%]</strong>

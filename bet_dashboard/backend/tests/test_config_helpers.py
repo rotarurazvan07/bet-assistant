@@ -480,7 +480,7 @@ class TestProfileRoundTrip:
     def test_excluded_sources_survive_round_trip(self, tmp_path) -> None:
         """[P1]: excluded_sources list must survive a full
         save -> load cycle unchanged."""
-        sources = ["soccer_vista", "vitibet", "legit_predict"]
+        sources = ["scorepredictor", "vitibet", "legit_predict"]
         cfg = BetSlipConfig(excluded_sources=sources)
         config_dir = tmp_path / "cfg"
         settings = SettingsManager(str(config_dir))
@@ -528,5 +528,9 @@ class TestProfileRoundTrip:
         assert set(data) == (set(BetSlipConfig.__dataclass_fields__) - set(_RUNTIME_ONLY)) | {
             "units",
             "target_payout",
+            "cash_out",
+            "cash_out_threshold",
             "run_daily_count",
         }
+        assert data["cash_out"] is False
+        assert data["cash_out_threshold"] == 100.0

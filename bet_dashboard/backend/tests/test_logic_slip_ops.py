@@ -9,6 +9,7 @@ All AppLogic instances are REAL, built via logic_test_helpers.build_app()
 against tmp_path SQLite DBs — never workspace DBs.
 """
 
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from tests.logic_test_helpers import (
     seed_slip,
 )
 
+from bet_crawler.live_data_provider import fetch_betexplorer_live_data
 from bet_framework.core.Slip import BetSlipConfig, LegOutcomeInfo
 
 
@@ -48,6 +50,68 @@ def app_env(tmp_path, monkeypatch):
 
 class TestAppLogicSlipOperations:
     """Slip building, generation, persistence, retrieval, stats, analytics."""
+
+    @pytest.mark.parametrize(("threshold", "should_cash_out"), [(55, True), (56, False), (100, False)])
+    def test_profile_auto_cashout_uses_configured_threshold(self, app_env, threshold, should_cash_out) -> None:
+        app = app_env.app
+        slip_id = seed_slip(
+            app,
+            date_generated="2030-01-01T10:00:00",
+            total_odds=4.0,
+            units=1.0,
+            profile="auto",
+            legs=[
+                make_leg_row(status="Won", odds=2.0),
+                make_leg_row(status="Live", odds=2.0, match_name="Live match"),
+            ],
+        )
+        live_leg = app._assistant.fetch_rows(
+            "SELECT leg_id FROM legs WHERE slip_id = ? AND status = 'Live'",
+            (slip_id,),
+        )[0]
+        score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+        app._assistant.conn.execute(
+            "UPDATE legs SET live_score_changed_at = ? WHERE leg_id = ?",
+            (score_changed_at, live_leg["leg_id"]),
+        )
+        app._assistant.conn.commit()
+        app._assistant.update_live_odds(live_leg["leg_id"], 1.5)
+        app._settings.write(
+            "auto",
+            {"cash_out": True, "cash_out_threshold": threshold},
+            subpath="profiles",
+        )
+
+        app._cash_out_due_profiles()
+        app._cash_out_due_profiles()
+
+        slip = app.get_slips(profile="auto")[0]
+        assert slip.slip_status == "Live"
+        if should_cash_out:
+            assert slip.cashout_return == pytest.approx(4.0 / 1.5)
+        else:
+            assert slip.cashout_return is None
+
+    def test_profile_auto_cashout_skips_live_legs_without_current_odds(self, app_env) -> None:
+        app = app_env.app
+        slip_id = seed_slip(
+            app,
+            date_generated="2030-01-01T10:00:00",
+            total_odds=4.0,
+            units=1.0,
+            profile="auto",
+            legs=[make_leg_row(status="Live", odds=2.0)],
+        )
+        app._settings.write(
+            "auto",
+            {"cash_out": True, "cash_out_threshold": 0},
+            subpath="profiles",
+        )
+
+        app._cash_out_due_profiles()
+
+        slip = next(slip for slip in app.get_slips(profile="auto") if slip.slip_id == slip_id)
+        assert slip.cashout_return is None
 
     # ── build_slip ──────────────────────────────────────────────────────────
 
@@ -317,6 +381,7 @@ class TestAppLogicSlipOperations:
 
     def test_validate_slips_delegates_and_returns_report(self, app_env) -> None:
         """[P1] validate_slips delegates to BetAssistant and returns its report."""
+        assert app_env.app._assistant._live_data_provider is fetch_betexplorer_live_data
         report = app_env.app.validate_slips()
         assert report.checked == 0  # empty slips DB → nothing to validate
         assert report.live == []
@@ -369,7 +434,10 @@ class TestAppLogicSlipOperations:
             settled=[],
             errors=0,
             cancelled=False,
-            live=[LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23")],
+            live=[
+                LegOutcomeInfo(leg_id=1, match_name="M 1", market="1", score="1:0", minute="23", live_odds=2.4),
+                LegOutcomeInfo(leg_id=2, match_name="M 1", market="Over 2.5", score="1:0", minute="23", live_odds=3.09),
+            ],
         )
 
         def fake_validate(**kwargs):
@@ -380,13 +448,16 @@ class TestAppLogicSlipOperations:
         assert result is report
         payload = next(item for item in broadcast_capture if item["event"] == "slips_updated")
         assert payload["event"] == "slips_updated"
-        assert payload["live_data"] == {"M 1": {"score": "1:0", "minute": "23"}}
+        assert payload["live_data"] == {
+            "1": {"score": "1:0", "minute": "23", "live_odds": 2.4},
+            "2": {"score": "1:0", "minute": "23", "live_odds": 3.09},
+        }
         assert broadcast_capture[-1] == {
             "event": "validation_completed",
             "job_id": broadcast_capture[-1]["job_id"],
             "checked": 1,
             "settled": 0,
-            "live": 1,
+            "live": 2,
             "errors": 0,
             "cancelled": False,
         }
@@ -540,7 +611,9 @@ class TestAppLogicSlipOperations:
         st = app_env.app.stats()
         # Counts and rates: 2 of 3 settled won; implied from 1/odds mean.
         assert st["total_settled"] == 3
+        assert st["total_decided_count"] == 3
         assert st["total_won_count"] == 2
+        assert st["total_cashed_out_count"] == 0
         assert st["pending_count"] == 1
         assert st["win_rate"] == 66.67
         assert st["implied_win_rate"] == 36.11
@@ -579,6 +652,8 @@ class TestAppLogicSlipOperations:
         """[P1] No slips → all rate/money metrics zero, optionals None."""
         st = app_env.app.stats()
         assert st["total_settled"] == 0
+        assert st["total_decided_count"] == 0
+        assert st["total_cashed_out_count"] == 0
         assert st["win_rate"] == 0.0
         assert st["edge"] == 0.0
         assert st["net_profit"] == 0.0
@@ -634,7 +709,9 @@ class TestAppLogicSlipOperations:
         from core.analytics_utils import calculate_biggest_win_loss, calculate_profit_factor
 
         assert stats["total_settled"] == 2
+        assert stats["total_decided_count"] == 2
         assert stats["total_won_count"] == 1
+        assert stats["total_cashed_out_count"] == 0
         assert stats["win_rate"] == 50.0
         assert stats["total_units_bet"] == 0.0
         assert stats["gross_return"] == 0.0
@@ -660,6 +737,81 @@ class TestAppLogicSlipOperations:
         slips = app_env.app.get_slips()
         assert calculate_profit_factor(slips) == 0.0
         assert calculate_biggest_win_loss(slips) == {"biggest_win_units": None, "biggest_loss_units": None}
+
+    def test_cashout_is_realized_financially_but_not_a_win_or_loss(self, app_env) -> None:
+        app = app_env.app
+        seed_slip(
+            app,
+            date_generated="2030-01-01T10:00:00",
+            total_odds=2.0,
+            units=1.0,
+            legs=[make_leg_row(status="Won")],
+        )
+        seed_slip(
+            app,
+            date_generated="2030-01-02T10:00:00",
+            total_odds=2.0,
+            units=1.0,
+            legs=[make_leg_row(status="Lost")],
+        )
+        cashout_id = seed_slip(
+            app,
+            date_generated="2030-01-03T10:00:00",
+            total_odds=4.0,
+            units=2.0,
+            profile="manual",
+            legs=[
+                make_leg_row(status="Won", odds=2.0),
+                make_leg_row(status="Live", odds=2.0, match_name="Live match"),
+            ],
+        )
+        live_leg = app._assistant.fetch_rows(
+            "SELECT leg_id FROM legs WHERE slip_id = ? AND status = 'Live'",
+            (cashout_id,),
+        )[0]
+        score_changed_at = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat()
+        app._assistant.conn.execute(
+            "UPDATE legs SET live_score_changed_at = ? WHERE leg_id = ?",
+            (score_changed_at, live_leg["leg_id"]),
+        )
+        app._assistant.conn.commit()
+        app._assistant.update_live_odds(live_leg["leg_id"], 2.0)
+        app._assistant.cash_out_slip(cashout_id)
+
+        stats = app.stats()
+        assert stats["total_settled"] == 3
+        assert stats["total_decided_count"] == 2
+        assert stats["total_won_count"] == 1
+        assert stats["total_cashed_out_count"] == 1
+        assert stats["win_rate"] == 50.0
+        assert stats["implied_win_rate"] == 50.0
+        assert stats["gross_return"] == 6.0
+        assert stats["net_profit"] == 2.0
+        unresolved_history = app.daily_summary()
+        assert unresolved_history[-1]["net_profit"] == 2.0
+        assert unresolved_history[-1]["win_rate"] == 50.0
+
+        live_leg = app._assistant.fetch_rows(
+            "SELECT leg_id FROM legs WHERE slip_id = ? AND status = 'Live'",
+            (cashout_id,),
+        )[0]
+        app._assistant.update_leg(live_leg["leg_id"], "Lost", final_score="0:1")
+        resolved_slip = next(s for s in app.get_slips(profile="manual") if s.slip_id == cashout_id)
+        assert resolved_slip.slip_status == "Lost"
+        assert resolved_slip.cashout_return == pytest.approx(4.0)
+
+        resolved_stats = app.stats()
+        assert resolved_stats["total_settled"] == 3
+        assert resolved_stats["total_decided_count"] == 3
+        assert resolved_stats["total_won_count"] == 1
+        assert resolved_stats["total_cashed_out_count"] == 1
+        assert resolved_stats["win_rate"] == pytest.approx(33.33)
+        assert resolved_stats["net_profit"] == 2.0
+
+        history = app.daily_summary()
+        assert [row["win_rate"] for row in history[:2]] == [100.0, 50.0]
+        assert history[-1]["win_rate"] == pytest.approx(33.33)
+        assert history[-1]["net_profit"] == 2.0
 
     def test_stats_respects_profile_and_date_filters(self, app_env) -> None:
         """[P1] stats() filters flow through get_slips (profile + window)."""

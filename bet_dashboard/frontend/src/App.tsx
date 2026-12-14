@@ -10,7 +10,7 @@ import Slips from './pages/Slips';
 import Analytics from './pages/Analytics';
 import Services from './pages/Services';
 import OddsAlert from './pages/OddsAlert';
-import type { ValidationCompletion, ValidationProgress } from './types';
+import type { LiveData, ValidationCompletion, ValidationProgress } from './types';
 
 export default function App() {
     const [lastPull, setLastPull] = useState('');
@@ -18,7 +18,7 @@ export default function App() {
     const [matchesRefresh, setMatchesRefresh] = useState(0);
     const [slipsRefresh, setSlipsRefresh] = useState(0);
     // Live data from WebSocket validation
-    const [liveData, setLiveData] = useState<Record<string, { score: string; minute: string }>>({});
+    const [liveData, setLiveData] = useState<LiveData>({});
     const [validationProgress, setValidationProgress] = useState<ValidationProgress | null>(null);
     const [validationCompletion, setValidationCompletion] = useState<ValidationCompletion | null>(null);
 
@@ -38,7 +38,7 @@ export default function App() {
             setSlipsRefresh(n => n + 1);
             // Update live data from the WebSocket event
             if (ev.live_data && typeof ev.live_data === 'object') {
-                setLiveData(ev.live_data as Record<string, { score: string; minute: string }>);
+                setLiveData(ev.live_data as LiveData);
             }
         }, []),
         validation_progress: useCallback((ev) => {

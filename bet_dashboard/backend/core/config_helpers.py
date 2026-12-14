@@ -36,6 +36,8 @@ def _config_to_yaml_dict(
         d.pop(k, None)
     d["units"] = units
     d["target_payout"] = target_payout
+    d["cash_out"] = False
+    d["cash_out_threshold"] = 100.0
     # run_daily_count is opt-in like the scheduling keys below: an omitted
     # (None) value keeps whatever is already persisted instead of resetting
     # a legacy auto-generation profile to 0.

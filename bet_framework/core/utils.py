@@ -21,7 +21,7 @@ def is_valid_url(url: Any) -> bool:
 
     Rejects None, NaN, empty strings, and the literal strings 'none'/'null'.
 
-    >>> is_valid_url("http://soccervista.com/match")
+    >>> is_valid_url("https://example.com/match")
     True
     >>> is_valid_url(None)
     False

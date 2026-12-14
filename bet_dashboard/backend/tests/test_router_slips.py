@@ -106,6 +106,7 @@ class TestGetSlips:
         for key in ("slip_id", "date_generated", "profile", "total_odds", "units", "slip_status", "legs"):
             assert key in slip
         leg_keys = (
+            "leg_id",
             "match_name",
             "datetime",
             "market",
@@ -118,6 +119,8 @@ class TestGetSlips:
         )
         for key in leg_keys:
             assert key in slip["legs"][0]
+        assert "cashout_value" in slip
+        assert "estimated_chance" in slip
 
     def test_slips_endpoint_does_not_calculate_stats(self, client, fake_logic) -> None:
         response = client.get(BASE).json()
@@ -271,6 +274,30 @@ class TestDeleteSlip:
         assert client.delete(f"{BASE}/abc").status_code == 422
 
 
+class TestCashOutSlip:
+    def test_cash_out_returns_and_broadcasts_settlement(self, client, fake_app) -> None:
+        fake_app.cash_out_slip_and_broadcast.return_value = {
+            "cashout_return": 2.5,
+            "cashout_profit": 1.5,
+            "cashout_at": "2030-01-01T10:00:00+00:00",
+        }
+        response = client.post(f"{BASE}/7/cash-out")
+        assert response.status_code == 200
+        assert response.json() == {
+            "slip_id": 7,
+            "cashout_return": 2.5,
+            "cashout_profit": 1.5,
+            "cashout_at": "2030-01-01T10:00:00+00:00",
+        }
+        fake_app.cash_out_slip_and_broadcast.assert_called_once_with(7)
+
+    def test_cash_out_conflicts_when_slip_is_not_open(self, client, fake_app) -> None:
+        fake_app.cash_out_slip_and_broadcast.side_effect = ValueError("Only pending or live slips can be cashed out")
+        response = client.post(f"{BASE}/7/cash-out")
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Only pending or live slips can be cashed out"
+
+
 class TestValidateSlips:
     """[P1] POST /api/slips/validate"""
 
@@ -278,7 +305,7 @@ class TestValidateSlips:
         fake_app.validate_and_broadcast.return_value = SimpleNamespace(
             checked=5,
             settled=["s1", "s2"],
-            live=[SimpleNamespace(match_name="A - B", score="1:0", minute=33)],
+            live=[SimpleNamespace(leg_id=7, match_name="A - B", score="1:0", minute=33, live_odds=2.4)],
             errors=["e1"],
         )
         r = client.post(f"{BASE}/validate")
@@ -288,7 +315,7 @@ class TestValidateSlips:
             "settled": 2,
             "live": 1,
             "errors": ["e1"],
-            "live_data": [{"match_name": "A - B", "score": "1:0", "minute": 33}],
+            "live_data": [{"leg_id": 7, "match_name": "A - B", "score": "1:0", "minute": 33, "live_odds": 2.4}],
         }
 
     def test_validate_accepts_job_id_and_returns_cancelled_state(self, client, fake_app) -> None:

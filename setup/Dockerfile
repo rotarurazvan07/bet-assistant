@@ -46,13 +46,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
 COPY --from=python-deps /install /usr/local
-# Browser bootstrap for finders lives in the runner image; the dashboard image
-# never runs finders, so it must not invoke the scraping CLI here (that command
-# needs the playwright module of this image's interpreter, which is not
-# installed, and fails the whole build).
+# Scheduled finder runs use the runner image's browser bootstrap. The
+# dashboard only needs BetExplorer's direct-HTTP live-result provider, so it
+# must not invoke the full scraping CLI here, which requires Playwright.
 RUN rm -rf /root/.cache /tmp/* /var/lib/apt/lists/* /var/cache/apt/*
 
 COPY bet_framework/ ./bet_framework/
+COPY bet_crawler/ ./bet_crawler/
 COPY bet_dashboard/backend/ .
 COPY config/ config/
 

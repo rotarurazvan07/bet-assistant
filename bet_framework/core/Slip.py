@@ -9,7 +9,7 @@ accessor. No I/O, no database, no scraping.
 Public surface
 ──────────────
   CandidateLeg        — raw candidate pick before selection
-  MatchResultInfo     — parsed HTML scrape result
+  MatchResultInfo     — normalized provider match result
   LegOutcomeInfo      — evaluation record after settling
   BetLeg              — stored leg record with ID and status
   BetSlip             — stored slip aggregate with nested legs
@@ -80,7 +80,7 @@ class CandidateLeg:
 @dataclass
 class MatchResultInfo:
     """
-    Standardized representation of a parsed live or full-time match result.
+    Standardized representation of a provider-supplied match result.
     """
 
     status: MatchStatus
@@ -100,6 +100,7 @@ class LegOutcomeInfo:
     score: str
     minute: str = ""
     outcome: Outcome | str = ""
+    live_odds: float | None = None
 
 
 @dataclass
@@ -132,6 +133,10 @@ class BetLeg:
     predictions: list[dict[str, Any]] = field(default_factory=list)  # Per-source predictions for this leg
     final_score: str | None = None  # Final match score (e.g., "2:1") for settled legs
     odds_history: list[dict[str, Any]] = field(default_factory=list)  # Odds snapshots with timestamps
+    live_odds: float | None = None
+    leg_id: int | None = None
+    live_odds_at: str | None = None
+    live_score_changed_at: str | None = None
 
     def __post_init__(self) -> None:
         """Validate and clamp leg fields after construction."""
@@ -164,7 +169,9 @@ class BetSlip:
     total_odds: float
     units: float
     legs: list[BetLeg] = field(default_factory=list)
-    slip_status: Outcome = Outcome.PENDING
+    slip_status: Outcome | str = Outcome.PENDING
+    cashout_return: float | None = None
+    cashout_at: str | None = None
 
     def __post_init__(self) -> None:
         """Validate and clamp slip fields after construction."""

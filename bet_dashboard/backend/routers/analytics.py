@@ -78,6 +78,11 @@ def _get_status_value(status) -> str:
     return str(status)
 
 
+def _is_settled_or_cashed_out(slip) -> bool:
+    """Include actual outcomes and cash-outs without redefining the outcome."""
+    return _get_status_value(slip.slip_status) in ("Won", "Lost") or getattr(slip, "cashout_return", None) is not None
+
+
 # ── Drawdown ───────────────────────────────────────────────────────────────────
 
 
@@ -114,8 +119,7 @@ def _market_breakdown(slips) -> list[dict]:
     processed_legs = set()
 
     for slip in slips:
-        s_status = _get_status_value(slip.slip_status)
-        if s_status not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         n_legs = max(len(slip.legs), 1)
         per_leg_stake = _get_units(slip) / n_legs
@@ -198,8 +202,7 @@ def _league_breakdown(slips) -> list[dict]:
     processed_legs = set()
 
     for slip in slips:
-        s_status = _get_status_value(slip.slip_status)
-        if s_status not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         n_legs = max(len(slip.legs), 1)
         per_leg_stake = _get_units(slip) / n_legs
@@ -366,8 +369,7 @@ def _source_market_correlation(slips) -> dict:
     markets_set = set()
 
     for slip in slips:
-        s_status = _get_status_value(slip.slip_status)
-        if s_status not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
 
         for leg in slip.legs:
@@ -456,8 +458,7 @@ def _source_breakdown(slips) -> list[dict]:
     source_data: dict[str, dict] = {}
 
     for slip in slips:
-        s_status = _get_status_value(slip.slip_status)
-        if s_status not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
 
         for leg in slip.legs:
@@ -636,7 +637,7 @@ def _generate_insights(slips) -> list[dict]:
     processed_markets = set()
 
     for slip in slips:
-        if _get_status_value(slip.slip_status) not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         for leg in slip.legs:
             leg_status = _get_status_value(leg.status)
@@ -729,8 +730,7 @@ def _pnl_by_market(slips) -> list[dict]:
     processed_legs = set()
 
     for slip in slips:
-        status_str = _get_status_value(slip.slip_status)
-        if status_str not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         n_legs = max(len(slip.legs), 1)
         per_leg_stake = _get_units(slip) / n_legs
@@ -771,33 +771,51 @@ def _profile_scatter(slips) -> list[dict]:
     profiles: dict[str, dict] = {}
     for slip in slips:
         status_str = _get_status_value(slip.slip_status)
-        if status_str not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         p = slip.profile
         if p not in profiles:
             profiles[p] = {
                 "profile": p,
                 "total": 0,
+                "decided": 0,
                 "won": 0,
+                "lost": 0,
+                "cashed_out": 0,
                 "sum_odds": 0.0,
                 "sum_profit": 0.0,
             }
         profiles[p]["total"] += 1
-        profiles[p]["sum_odds"] += slip.total_odds
         units = _get_units(slip)
-        if status_str == "Won":
-            profiles[p]["won"] += 1
-            profiles[p]["sum_profit"] += (slip.total_odds - 1) * units
+        cashout_return = getattr(slip, "cashout_return", None)
+        if cashout_return is not None:
+            profiles[p]["cashed_out"] += 1
+            profiles[p]["sum_profit"] += float(cashout_return) - units
         else:
-            profiles[p]["sum_profit"] -= units
+            if status_str == "Won":
+                profiles[p]["sum_profit"] += (slip.total_odds - 1) * units
+            elif status_str == "Lost":
+                profiles[p]["sum_profit"] -= units
+
+        if status_str in ("Won", "Lost"):
+            profiles[p]["decided"] += 1
+            profiles[p]["sum_odds"] += slip.total_odds
+            if status_str == "Won":
+                profiles[p]["won"] += 1
+            else:
+                profiles[p]["lost"] += 1
     return [
         {
             "profile": p,
-            "avg_odds": round(d["sum_odds"] / d["total"], 2),
-            "win_rate": round((d["won"] / d["total"]) * 100, 1),
+            "avg_odds": round(d["sum_odds"] / d["decided"], 2) if d["decided"] else 0.0,
+            "win_rate": round((d["won"] / d["decided"]) * 100, 1) if d["decided"] else 0.0,
             "net_profit": round(d["sum_profit"], 2),
             "volume": d["total"],
-            "break_even_win_rate": round(d["total"] / d["sum_odds"] * 100, 1) if d["sum_odds"] > 0 else 0.0,
+            "decided": d["decided"],
+            "won": d["won"],
+            "lost": d["lost"],
+            "cashed_out": d["cashed_out"],
+            "break_even_win_rate": round(d["decided"] / d["sum_odds"] * 100, 1) if d["sum_odds"] > 0 else 0.0,
         }
         for p, d in profiles.items()
     ]
@@ -858,7 +876,7 @@ def _clv_distribution(slips) -> list[dict]:
     """Histogram of per-leg CLV values for settled slips (2pp bins)."""
     values: list[float] = []
     for slip in slips:
-        if _get_status_value(slip.slip_status) not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
         for leg in slip.legs:
             if _get_status_value(leg.status) not in ("Won", "Lost"):
@@ -894,8 +912,7 @@ def _correlation_matrix(slips) -> dict:
     processed_legs = set()
 
     for slip in slips:
-        s_status = _get_status_value(slip.slip_status)
-        if s_status not in ("Won", "Lost"):
+        if not _is_settled_or_cashed_out(slip):
             continue
 
         for leg in slip.legs:

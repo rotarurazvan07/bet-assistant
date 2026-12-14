@@ -716,7 +716,7 @@ class TestMatchesManagerScenarios:
         chunk_dir.mkdir()
 
         # All three chunks have Arsenal vs Chelsea but from different sources
-        for i, src in enumerate(["soccervista", "forebet", "predictz"]):
+        for i, src in enumerate(["whoscored", "forebet", "predictz"]):
             make_chunk_db(
                 chunk_dir / f"chunk{i}.db",
                 [make_match("Arsenal", "Chelsea", preds=[Score(src, 2, 1)])],
@@ -727,7 +727,7 @@ class TestMatchesManagerScenarios:
         assert len(buf) == 1
         preds = json.loads(buf.iloc[0]["predictions_scores"])
         sources = {p["source"] for p in preds}
-        assert sources == {"soccervista", "forebet", "predictz"}
+        assert sources == {"whoscored", "forebet", "predictz"}
 
     def test_scenario_reset_then_merge_fresh(self, mm, tmp_path) -> None:
         """Pre-populate, reset, merge fresh data, verify only new data."""

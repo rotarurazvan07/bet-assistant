@@ -10,16 +10,18 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import Slips from '../Slips';
 import { server } from '../../test/handlers';
-import { makeBetLeg, makeSlip, makeSlipsPage } from '../../test/factories';
+import { makeBetLeg, makeProfile, makeSlip, makeSlipsPage } from '../../test/factories';
 import type { LiveData, ValidationCompletion, ValidationProgress } from '../../types';
 
 
 const PAGE = makeSlipsPage();
 let lastSlipsUrl = '';
+let lastCashoutId = '';
 
 
 beforeEach(() => {
     lastSlipsUrl = '';
+    lastCashoutId = '';
     localStorage.clear();
     server.use(
         http.get('/api/slips', ({ request }) => {
@@ -29,6 +31,15 @@ beforeEach(() => {
         http.post('/api/slips/validate', () => HttpResponse.json({ checked: 5, settled: 2, live: 1, live_data: [] })),
         http.post('/api/slips/generate', () => HttpResponse.json({ generated: 3 })),
         http.delete('/api/slips/:id', () => HttpResponse.json({ status: 'ok' })),
+        http.post('/api/slips/:id/cash-out', ({ params }) => {
+            lastCashoutId = String(params.id);
+            return HttpResponse.json({
+                slip_id: Number(params.id),
+                cashout_return: 1.2,
+                cashout_profit: 0.2,
+                cashout_at: '2030-01-01T10:00:00+00:00',
+            });
+        }),
     );
 });
 
@@ -73,6 +84,82 @@ describe('Slips page', () => {
         expect(screen.getAllByText('Pending').length).toBeGreaterThan(0);
         expect(screen.getByText('2026-09-24')).toBeInTheDocument();
         expect(screen.getAllByText('low').length).toBeGreaterThan(0);
+    });
+
+    it('cash-out button settles an open slip at the displayed estimate', async () => {
+        const user = userEvent.setup();
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json({
+                ...PAGE,
+                slips: [makeSlip({ cashout_value: 1.2 })],
+            })),
+        );
+        renderPage();
+
+        await user.click(await screen.findByRole('button', { name: 'Cash out slip 1 for 1.20 units' }));
+        await waitFor(() => expect(lastCashoutId).toBe('1'));
+        expect(await screen.findByText('Cashed out for 1.20u')).toBeInTheDocument();
+    });
+
+    it('shows potential-profit progress and the enabled profile threshold on the cash-out bar', async () => {
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json({
+                ...PAGE,
+                slips: [makeSlip({ profile: 'low', total_odds: 2.06, units: 1, cashout_value: 1.55 })],
+            })),
+            http.get('/api/profiles', () => HttpResponse.json({
+                profiles: {
+                    low: makeProfile({ cash_out: true, cash_out_threshold: 75 }),
+                },
+            })),
+        );
+        renderPage();
+
+        const button = await screen.findByRole('button', { name: 'Cash out slip 1 for 1.55 units' });
+        expect(button).toHaveTextContent('CO');
+        expect(button).toHaveTextContent('1.55u');
+        expect(button).toHaveTextContent('+0.55u');
+        expect(button).toHaveTextContent('51.9%');
+        expect(button).not.toHaveTextContent('gross');
+        expect(button).toHaveAttribute('aria-description', '51.9% of potential profit; profile threshold 75%');
+        await waitFor(() => expect(button).toHaveAttribute(
+            'title',
+            'Automatic cash-out threshold: 75% of potential profit',
+        ));
+        expect(button.querySelector('[style*="left: 75%"]')).not.toBeNull();
+    });
+
+    it('keeps manual cash-out available when automatic cash-out is disabled at 100%', async () => {
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json({
+                ...PAGE,
+                slips: [makeSlip({ profile: 'low', cashout_value: 1.2 })],
+            })),
+            http.get('/api/profiles', () => HttpResponse.json({
+                profiles: {
+                    low: makeProfile({ cash_out: false, cash_out_threshold: 100 }),
+                },
+            })),
+        );
+        renderPage();
+
+        const button = await screen.findByRole('button', { name: 'Cash out slip 1 for 1.20 units' });
+        expect(button).toBeEnabled();
+        expect(button.querySelector('[style*="left:"]')).toBeNull();
+    });
+
+    it('shows the cash-out loss when the return is below the stake', async () => {
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json({
+                ...PAGE,
+                slips: [makeSlip({ total_odds: 2.06, units: 1, cashout_value: 0.75 })],
+            })),
+        );
+        renderPage();
+
+        const button = await screen.findByRole('button', { name: 'Cash out slip 1 for 0.75 units' });
+        expect(button).toHaveTextContent('0.75u');
+        expect(button).toHaveTextContent('-0.25u');
     });
 
     it('shows either the calendar or slip grid, not both', async () => {
@@ -159,6 +246,40 @@ describe('Slips page', () => {
         expect(await within(validationRow as HTMLElement).findByRole('status'))
             .toHaveTextContent('Results checked · 5 match(es) · 2 settled');
         expect(screen.queryByText(/Live 1/)).not.toBeInTheDocument();
+    });
+
+    it('shows verified live odds in the slip card and expanded modal', async () => {
+        const user = userEvent.setup();
+        server.use(
+            http.get('/api/slips', () => HttpResponse.json(makeSlipsPage({
+                slips: [makeSlip({
+                    slip_status: 'Live',
+                    legs: [makeBetLeg({ status: 'Live' })],
+                })],
+            }))),
+            http.post('/api/slips/validate', () => HttpResponse.json({
+                checked: 1,
+                settled: 0,
+                live: 1,
+                errors: 0,
+                live_data: [{
+                    leg_id: 1,
+                    match_name: 'Arsenal vs Chelsea',
+                    score: '1-0',
+                    minute: '67’',
+                    live_odds: 2.35,
+                }],
+            })),
+        );
+
+        renderPage();
+        await screen.findByText('Arsenal vs Chelsea');
+        await user.click(screen.getByRole('button', { name: 'Validate Results' }));
+        expect(await screen.findByRole('group', { name: 'Live odds 2.35' })).toBeInTheDocument();
+
+        await user.click(screen.getByText('1u'));
+        expect(await screen.findByRole('heading', { name: '2026-09-24' })).toBeInTheDocument();
+        expect(screen.getAllByRole('group', { name: 'Live odds 2.35' })).toHaveLength(2);
     });
 
     it('validates results when crypto.randomUUID is unavailable', async () => {

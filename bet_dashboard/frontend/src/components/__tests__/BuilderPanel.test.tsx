@@ -90,6 +90,7 @@ describe('BuilderPanel', () => {
         for (const title of ['Bet Shape', 'Filters', 'Quality', 'Strategy', 'Advanced']) {
             expect(screen.getByRole('button', { name: new RegExp(title) })).toBeInTheDocument();
         }
+        expect(screen.queryByRole('button', { name: /Cash Out/ })).not.toBeInTheDocument();
     });
 
     it('renders numeric inputs with current cfg values', () => {

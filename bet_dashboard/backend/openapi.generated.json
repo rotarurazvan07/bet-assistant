@@ -740,13 +740,54 @@
         }
       }
     },
+    "/api/slips/{slip_id}/cash-out": {
+      "post": {
+        "tags": [
+          "slips"
+        ],
+        "summary": "Cash Out Slip",
+        "description": "Settle an open slip at its latest estimated cash-out value.",
+        "operationId": "cash_out_slip_api_slips__slip_id__cash_out_post",
+        "parameters": [
+          {
+            "name": "slip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Slip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/slips/validate": {
       "post": {
         "tags": [
           "slips"
         ],
         "summary": "Validate Slips",
-        "description": "Validate pending slips; return checked/settled/live counts.",
+        "description": "Validate pending slips and return live scores with selected live odds.",
         "operationId": "validate_slips_api_slips_validate_post",
         "requestBody": {
           "content": {
@@ -2423,6 +2464,17 @@
               }
             ],
             "title": "Order"
+          },
+          "cash_out_threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Out Threshold"
           }
         },
         "type": "object",

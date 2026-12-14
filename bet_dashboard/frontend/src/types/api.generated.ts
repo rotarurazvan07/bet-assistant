@@ -108,10 +108,17 @@ export interface paths {
      */
     delete: operations["delete_slip_api_slips__slip_id__delete"];
   };
+  "/api/slips/{slip_id}/cash-out": {
+    /**
+     * Cash Out Slip
+     * @description Settle an open slip at its latest estimated cash-out value.
+     */
+    post: operations["cash_out_slip_api_slips__slip_id__cash_out_post"];
+  };
   "/api/slips/validate": {
     /**
      * Validate Slips
-     * @description Validate pending slips; return checked/settled/live counts.
+     * @description Validate pending slips and return live scores with selected live odds.
      */
     post: operations["validate_slips_api_slips_validate_post"];
   };
@@ -589,6 +596,8 @@ export interface components {
       run_daily_count?: number | null;
       /** Order */
       order?: number | null;
+      /** Cash Out Threshold */
+      cash_out_threshold?: number | null;
     };
     /**
      * ServicesSettingsIn
@@ -986,8 +995,33 @@ export interface operations {
     };
   };
   /**
+   * Cash Out Slip
+   * @description Settle an open slip at its latest estimated cash-out value.
+   */
+  cash_out_slip_api_slips__slip_id__cash_out_post: {
+    parameters: {
+      path: {
+        slip_id: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
    * Validate Slips
-   * @description Validate pending slips; return checked/settled/live counts.
+   * @description Validate pending slips and return live scores with selected live odds.
    */
   validate_slips_api_slips_validate_post: {
     requestBody?: {

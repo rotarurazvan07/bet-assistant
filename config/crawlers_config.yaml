@@ -32,11 +32,6 @@ CRAWLER_KEYS:
     contributes_odds: false
     top_leagues_only: true
     max_concurrency: 3
-  soccervista:
-    class: "SoccerVistaFinder_per_league"
-    contributes_odds: false
-    top_leagues_only: true
-    max_concurrency: 10
   whoscored:
     class: "WhoScoredFinder"
     contributes_odds: false
@@ -92,11 +87,11 @@ CRAWLER_KEYS:
     contributes_odds: false
     top_leagues_only: true
     max_concurrency: 3
-  oddsportal:
-    class: "OddsPortalFinder"
-    contributes_odds: true
-    top_leagues_only: true
-    max_concurrency: 5
+  # oddsportal:
+  #   class: "OddsPortalFinder"
+  #   contributes_odds: true
+  #   top_leagues_only: true
+  #   max_concurrency: 5
   betexplorer:
     class: "BetExplorerFinder"
     contributes_odds: true
@@ -112,7 +107,6 @@ RUNNER_SETS:
   actions:
     - vitibet
     - scorepredictor
-    - soccervista
     - eaglepredict
     - legitpredict
     - betclan
@@ -123,7 +117,7 @@ RUNNER_SETS:
     - footballbettingtips
     - forebet
     - betexplorer
-    - oddsportal
+    # - oddsportal
     - windrawwin
     - predictz
     - xgscore

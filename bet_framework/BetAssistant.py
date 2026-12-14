@@ -6,7 +6,7 @@ Combines three concerns into a single, self-contained module:
 
   1. ANALYSIS & SLIP BUILDING  — Score and select picks from a match DataFrame.
   2. SLIP STORAGE              — Persist slips/legs in a local SQLite database.
-  3. RESULT VALIDATION         — Scrape live / full-time scores and settle legs.
+  3. RESULT VALIDATION         — Retrieve provider match data and settle legs.
 
 No external database manager is required.  Feed match data via load_matches(df)
 and the module handles everything else.
@@ -40,21 +40,25 @@ picks, preventing the slip from drifting far from the target total odds.
 
 import hashlib
 import math
-import re
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from datetime import datetime
+from datetime import UTC, datetime
 from threading import Event, Lock
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from bs4 import BeautifulSoup
 from scrape_kit import BaseStorageManager, get_logger
-from scrape_kit.fetcher import fetch, is_blocked
 
+from bet_framework.core.cashout import (
+    CashoutThresholdNotMet,
+    estimate_cashout,
+    is_live_quote_usable,
+    is_score_cooldown_elapsed,
+)
 from bet_framework.core.consensus import calc_consensus
-from bet_framework.core.outcomes import determine_outcome, parse_score
+from bet_framework.core.live_data import LiveMatchData, LiveMatchDataProvider
+from bet_framework.core.outcomes import determine_live_early_outcome, determine_outcome, parse_score
 from bet_framework.core.scoring import (
     adjusted_consensus,
     resolve_max_leg_odds,
@@ -81,6 +85,7 @@ from bet_framework.markets.enums import MarketKey, MarketType, MatchStatus, Outc
 from bet_framework.markets.keys import stripped_key
 
 logger = get_logger(__name__)
+LIVE_DATA_TIMEOUT_SECONDS = 8.0
 
 # (cons_col, odds_col, display_label)
 # Key-indexed by MarketType, derived from the canonical catalog
@@ -88,106 +93,6 @@ logger = get_logger(__name__)
 MARKET_MAP: dict[MarketType, list[tuple[str, str, MarketKey]]] = {}
 for _spec in MARKET_CATALOG:
     MARKET_MAP.setdefault(MarketType(_spec.market_type), []).append((_spec.cons_key, _spec.odds_key, MarketKey(_spec.key)))
-
-
-def _parse_match_result_html(html: str, url: str) -> MatchResultInfo:
-    """
-    Parse a result page HTML and return the MatchResultInfo.
-    """
-    result = MatchResultInfo(status=MatchStatus.PENDING)
-    soup = BeautifulSoup(html, "html.parser")
-
-    status_text = _extract_status_text(soup)
-    is_finished, is_live, minute = _determine_match_status(status_text, soup)
-
-    # If match hasn't started yet, don't look for scores (prevents future stat leaks)
-    if not (is_finished or is_live):
-        return result
-
-    score = _extract_score(soup)
-    if score:
-        result.score = score
-
-    if is_finished:
-        result.status = "FT"
-    elif is_live:
-        result.status = "LIVE"
-        result.minute = minute
-
-    return result
-
-
-def _extract_status_text(soup: BeautifulSoup) -> str:
-    """Extract status text from specialized containers or fallback to global search."""
-    status_container = soup.find(id="status-container")
-    gametime_container = soup.find(id="gametime-container")
-
-    status_parts = []
-    if status_container:
-        status_parts.append(status_container.get_text(strip=True))
-    if gametime_container:
-        status_parts.append(gametime_container.get_text(strip=True))
-    status_text = " ".join(status_parts).strip()
-
-    # Global fallback for status if containers are empty
-    if not status_text:
-        all_text_start = soup.get_text(separator=" ", strip=True)[:2000]
-        for marker in [MatchStatus.FT, MatchStatus.FINISHED, MatchStatus.HT]:
-            if marker in all_text_start:
-                status_text = marker
-                break
-
-    return status_text
-
-
-def _determine_match_status(status_text: str, soup: BeautifulSoup) -> tuple[bool, bool, str]:
-    """
-    Determine if match is finished or live, and extract minute if live.
-    Returns: (is_finished, is_live, minute)
-    """
-    is_finished = MatchStatus.FT in status_text or MatchStatus.FINISHED in status_text
-    minute_rx = re.compile(r"(\d+'|HT)")
-
-    # Check status_text for minute
-    match_live = minute_rx.search(status_text)
-    if match_live:
-        return is_finished, True, match_live.group(1)
-
-    # Heuristic: search globally for minutes if specialized tags missed it
-    if not is_finished:
-        match_live = minute_rx.search(soup.get_text()[:2000])
-        if match_live:
-            return is_finished, True, match_live.group(1)
-
-    return is_finished, False, ""
-
-
-def _extract_score(soup: BeautifulSoup) -> str | None:
-    """
-    Extract score from the page. Tries multiple strategies in order of priority.
-    Returns score as "X:Y" or None if not found.
-    """
-    score_rx = re.compile(r"(\d{1,2})\s*:\s*(\d{1,2})")
-
-    # 1. Prioritize Soccervista livescore-container
-    score_container = soup.find(id="livescore-container")
-    score_text = score_container.get_text(strip=True) if score_container else ""
-    match_score = score_rx.search(score_text)
-
-    if not match_score:
-        # 2. Fallback: search in common score-like classes
-        score_div = soup.find("div", class_=re.compile(r"font-bold.*text-center", re.IGNORECASE))
-        if score_div:
-            match_score = score_rx.search(score_div.get_text(strip=True))
-
-    if not match_score:
-        # 3. Last resort: global search for the FIRST X:Y pattern in page header
-        match_score = score_rx.search(soup.get_text()[:2000])
-
-    if match_score:
-        return f"{match_score.group(1)}:{match_score.group(2)}"
-
-    return None
 
 
 class BetAssistant(BaseStorageManager):
@@ -218,6 +123,8 @@ class BetAssistant(BaseStorageManager):
         self,
         db_path: str,
         tz: ZoneInfo,
+        *,
+        live_data_provider: LiveMatchDataProvider | None = None,
     ) -> None:
         """
         Parameters
@@ -225,10 +132,12 @@ class BetAssistant(BaseStorageManager):
         db_path     : Path to the SQLite file (created if it doesn't exist).
         tz          : Timezone (ZoneInfo) for generation-time filtering.
                       Must be provided by caller; no fallback in production code.
+        live_data_provider: Provider returning match score, minute, and applicable live odds.
         """
         super().__init__(db_path)
         self._df = pd.DataFrame()
         self._tz = tz
+        self._live_data_provider = live_data_provider
 
     def _create_tables(self) -> None:
         """Create slips and legs tables if missing."""
@@ -239,7 +148,9 @@ class BetAssistant(BaseStorageManager):
                     date_generated TEXT,
                     profile        TEXT,
                     total_odds     REAL,
-                    units          REAL DEFAULT 1.0
+                    units          REAL DEFAULT 1.0,
+                    cashout_return REAL,
+                    cashout_at     TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS legs (
@@ -255,6 +166,8 @@ class BetAssistant(BaseStorageManager):
                     league      TEXT,
                     predictions TEXT,
                     final_score TEXT,
+                    live_score_changed_at TEXT,
+                    live_odds_at TEXT,
                     FOREIGN KEY(slip_id) REFERENCES slips(slip_id)
                 );
             """)
@@ -271,6 +184,18 @@ class BetAssistant(BaseStorageManager):
                 self.conn.execute("ALTER TABLE legs ADD COLUMN final_score TEXT")
             if "odds_history" not in columns:
                 self.conn.execute("ALTER TABLE legs ADD COLUMN odds_history TEXT")
+            if "live_odds" not in columns:
+                self.conn.execute("ALTER TABLE legs ADD COLUMN live_odds REAL")
+            if "live_score_changed_at" not in columns:
+                self.conn.execute("ALTER TABLE legs ADD COLUMN live_score_changed_at TEXT")
+            if "live_odds_at" not in columns:
+                self.conn.execute("ALTER TABLE legs ADD COLUMN live_odds_at TEXT")
+
+            slip_columns = [row[1] for row in self.conn.execute("PRAGMA table_info(slips)").fetchall()]
+            if "cashout_return" not in slip_columns:
+                self.conn.execute("ALTER TABLE slips ADD COLUMN cashout_return REAL")
+            if "cashout_at" not in slip_columns:
+                self.conn.execute("ALTER TABLE slips ADD COLUMN cashout_at TEXT")
 
             self.conn.commit()
 
@@ -503,8 +428,8 @@ class BetAssistant(BaseStorageManager):
                 self.conn.execute(
                     """INSERT INTO legs
                     (slip_id, match_name, match_datetime, market, market_type, odds,
-                     result_url, league, predictions, final_score, odds_history)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                     result_url, league, predictions, final_score, odds_history, live_odds)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         slip_id,
                         leg.match_name,
@@ -517,6 +442,7 @@ class BetAssistant(BaseStorageManager):
                         predictions_json,
                         None,  # final_score will be set when leg is settled
                         odds_history_json,
+                        None,
                     ),
                 )
 
@@ -531,7 +457,8 @@ class BetAssistant(BaseStorageManager):
 
         Slip-level status is derived from leg statuses:
             Lost    — at least one leg is Lost
-            Pending — no legs Lost but at least one Pending
+            Live    — no legs Lost but at least one Live
+            Pending — no legs Lost or Live but at least one Pending
             Won     — all legs Won
 
         Parameters
@@ -544,8 +471,11 @@ class BetAssistant(BaseStorageManager):
         query = """
             SELECT
                 s.slip_id, s.date_generated, s.profile, s.total_odds, s.units,
+                s.cashout_return, s.cashout_at,
+                l.leg_id,
                 l.match_name, l.match_datetime, l.market, l.market_type, l.odds,
-                l.status, l.result_url, l.league, l.predictions, l.final_score, l.odds_history
+                l.status, l.result_url, l.league, l.predictions, l.final_score, l.odds_history,
+                l.live_odds, l.live_odds_at, l.live_score_changed_at
             FROM slips s
             LEFT JOIN legs l ON s.slip_id = l.slip_id
         """
@@ -594,12 +524,14 @@ class BetAssistant(BaseStorageManager):
             "stake_desc": "COALESCE(s.units, 0) DESC",
             "stake_asc": "COALESCE(s.units, 0) ASC",
             "net_profit_desc": """CASE
+                WHEN s.cashout_return IS NOT NULL THEN s.cashout_return - COALESCE(s.units, 0)
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Lost') THEN -COALESCE(s.units, 0)
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Live') THEN 0
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Pending') THEN -1e100
                 ELSE s.total_odds * COALESCE(s.units, 0) - COALESCE(s.units, 0)
             END DESC""",
             "net_profit_asc": """CASE
+                WHEN s.cashout_return IS NOT NULL THEN s.cashout_return - COALESCE(s.units, 0)
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Lost') THEN -COALESCE(s.units, 0)
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Live') THEN 0
                 WHEN EXISTS (SELECT 1 FROM legs l WHERE l.slip_id = s.slip_id AND l.status = 'Pending') THEN 1e100
@@ -662,8 +594,11 @@ class BetAssistant(BaseStorageManager):
             f"""
             SELECT
                 s.slip_id, s.date_generated, s.profile, s.total_odds, s.units,
+                s.cashout_return, s.cashout_at,
+                l.leg_id,
                 l.match_name, l.match_datetime, l.market, l.market_type, l.odds,
-                l.status, l.result_url, l.league, l.predictions, l.final_score, l.odds_history
+                l.status, l.result_url, l.league, l.predictions, l.final_score, l.odds_history,
+                l.live_odds, l.live_odds_at, l.live_score_changed_at
             FROM (
                 SELECT s.*
                 FROM slips s{where_sql}
@@ -714,6 +649,7 @@ class BetAssistant(BaseStorageManager):
                 SUM(CASE WHEN slip_status = 'Won' THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN slip_status = 'Lost' THEN 1 ELSE 0 END) AS losses,
                 SUM(CASE
+                    WHEN cashout_return IS NOT NULL THEN cashout_return - units
                     WHEN slip_status = 'Won' THEN (total_odds * units) - units
                     WHEN slip_status = 'Lost' THEN -units
                     ELSE 0
@@ -921,8 +857,22 @@ class BetAssistant(BaseStorageManager):
                 self.update_leg(leg_id, outcome_info.outcome, final_score=info.score)
                 return outcome_info
 
-        elif info.status == MatchStatus.LIVE and info.score:
-            self.update_leg(leg_id, Outcome.LIVE, final_score=info.score)
+        elif info.status == MatchStatus.LIVE:
+            self.update_live_leg(leg_id, info.score)
+            if info.score:
+                score_rows = self.fetch_rows(
+                    "SELECT live_score_changed_at FROM legs WHERE leg_id = ?",
+                    (leg_id,),
+                )
+                if score_rows and is_score_cooldown_elapsed(score_rows[0]["live_score_changed_at"]):
+                    try:
+                        home, away = parse_score(info.score)
+                    except ValueError:
+                        return outcome_info
+                    early_outcome = determine_live_early_outcome(home, away, market, market_type)
+                    if early_outcome is not None:
+                        self.update_leg(leg_id, early_outcome, final_score=info.score)
+                        outcome_info.outcome = early_outcome
             return outcome_info
 
         return None
@@ -932,7 +882,7 @@ class BetAssistant(BaseStorageManager):
         progress_callback: Callable[[int, int, str], None] | None = None,
         cancel_event: Event | None = None,
     ) -> ValidationReport:
-        """Scrape result pages, settle legs, and optionally report progress."""
+        """Retrieve match data from the provider, settle legs, and optionally report progress."""
         self.reopen_if_changed()
 
         pending = self.fetch_rows(
@@ -962,49 +912,35 @@ class BetAssistant(BaseStorageManager):
                 progress_callback(0, 0, "")
             return ValidationReport(checked=0, settled=[], live=[], errors=0)
 
-        def _fetch_url(url: str) -> tuple[str, str | None]:
-            """Fetch URL and return (url, html or None). Called from worker thread."""
+        def _fetch_match_data(url: str) -> tuple[str, LiveMatchData | None]:
+            """Retrieve provider data for one match in a worker thread."""
             if cancel_event and cancel_event.is_set():
                 return url, None
-            last_error: Exception | None = None
-            try:
-                for stealthy_headers in (False, True):
-                    if cancel_event and cancel_event.is_set():
-                        return url, None
-                    try:
-                        html = fetch(url, stealthy_headers=stealthy_headers)
-                        if not is_blocked(html):
-                            return url, html
-                    except Exception as exc:
-                        last_error = exc
-                if last_error:
-                    raise last_error
-                raise RuntimeError(f"Fast scrape remained blocked for {url}")
-            except Exception as exc:
-                logger.error(f"[BetAssistant] scrape failure on {url}: {exc}")
-                return url, None
+            provider = self._live_data_provider
+            if provider is None:
+                raise RuntimeError("A live_data_provider is required to validate match results")
+            picks = list(dict.fromkeys((market, market_type) for _, market, market_type, _ in url_to_legs[url]))
+            data = provider(url, picks, timeout=LIVE_DATA_TIMEOUT_SECONDS)
+            return url, data
 
         max_concurrency = 10
         completed = 0
         progress_lock = Lock()
-        active_urls: list[str] = []
 
         def _report_progress(current_url: str = "") -> None:
             if not progress_callback:
                 return
             with progress_lock:
-                active_url = active_urls[0] if active_urls else current_url
-                leg_rows = url_to_legs.get(active_url)
+                leg_rows = url_to_legs.get(current_url)
                 current_match = leg_rows[0][3] if leg_rows else ""
                 checked_so_far = completed
             progress_callback(checked_so_far, checked, current_match)
 
         executor = ThreadPoolExecutor(max_workers=max_concurrency)
-        futures: dict[Future[tuple[str, str | None]], str] = {}
+        futures: dict[Future[tuple[str, LiveMatchData | None]], str] = {}
         next_url = 0
         cancelled = False
-        # Collect results from worker threads to apply in main thread
-        pending_results: list[tuple[str, str]] = []  # (url, html)
+        pending_results: list[tuple[str, LiveMatchData | None]] = []
         try:
             _report_progress()
             while next_url < len(urls) and len(futures) < max_concurrency:
@@ -1012,7 +948,7 @@ class BetAssistant(BaseStorageManager):
                     cancelled = True
                     break
                 url = urls[next_url]
-                futures[executor.submit(_fetch_url, url)] = url
+                futures[executor.submit(_fetch_match_data, url)] = url
                 next_url += 1
 
             while futures and not cancelled:
@@ -1026,19 +962,17 @@ class BetAssistant(BaseStorageManager):
                         cancelled = True
                         break
                     try:
-                        url, html = future.result()
-                        if html:
-                            pending_results.append((url, html))
+                        pending_results.append(future.result())
                     except Exception as exc:
                         errors[0] += 1
-                        logger.error(f"[BetAssistant] scrape failure on {url}: {exc}")
+                        logger.error("[BetAssistant] match data lookup failure on %s: %s", url, exc)
 
                     with progress_lock:
                         completed += 1
                     _report_progress(url)
                     if next_url < len(urls) and not (cancel_event and cancel_event.is_set()):
                         next_url_url = urls[next_url]
-                        futures[executor.submit(_fetch_url, next_url_url)] = next_url_url
+                        futures[executor.submit(_fetch_match_data, next_url_url)] = next_url_url
                         next_url += 1
                 cancelled = bool(cancel_event and cancel_event.is_set())
         finally:
@@ -1047,20 +981,44 @@ class BetAssistant(BaseStorageManager):
                     future.cancel()
             executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
 
-        # Process all results in main thread (thread-safe DB access)
-        for url, html in pending_results:
+        for url, live_data in pending_results:
+            if live_data is None:
+                continue
             try:
-                base_info = _parse_match_result_html(html, url)
+                if live_data.minute is None:
+                    if not live_data.score:
+                        raise ValueError("provider returned a finished match without a final score")
+                    parse_score(live_data.score)
+                    status = MatchStatus.FT
+                else:
+                    status = MatchStatus.LIVE
+                base_info = MatchResultInfo(
+                    status=status,
+                    score=live_data.score or "",
+                    minute=live_data.minute or "",
+                )
 
                 for leg_id, market, market_type, match_name in url_to_legs[url]:
                     outcome_info = self.process_leg_result(leg_id, base_info, market, market_type, match_name)
                     if not outcome_info:
                         continue
+                    if base_info.status == MatchStatus.LIVE and outcome_info.outcome not in (Outcome.WON, Outcome.LOST):
+                        outcome_info.live_odds = live_data.live_odds.get((market, market_type))
+                        self.update_live_odds(leg_id, outcome_info.live_odds)
+                        quote_state = self.fetch_rows(
+                            "SELECT live_odds_at, live_score_changed_at FROM legs WHERE leg_id = ?",
+                            (leg_id,),
+                        )[0]
+                        if not is_live_quote_usable(
+                            outcome_info.live_odds,
+                            quote_state["live_score_changed_at"],
+                            quote_state["live_odds_at"],
+                        ):
+                            outcome_info.live_odds = None
+                    elif base_info.status == MatchStatus.LIVE:
+                        outcome_info.live_odds = None
 
-                    if base_info.status == MatchStatus.FT and outcome_info.outcome in (
-                        Outcome.WON,
-                        Outcome.LOST,
-                    ):
+                    if outcome_info.outcome in (Outcome.WON, Outcome.LOST):
                         settled_matches.append(outcome_info)
 
                     elif base_info.status == MatchStatus.LIVE:
@@ -1068,7 +1026,7 @@ class BetAssistant(BaseStorageManager):
 
             except Exception as e:
                 errors[0] += 1
-                logger.error(f"[BetAssistant] parse error on {url}: {e}")
+                logger.error("[BetAssistant] match data processing failure on %s: %s", url, e)
 
         return ValidationReport(
             checked=checked,
@@ -1089,6 +1047,115 @@ class BetAssistant(BaseStorageManager):
             else:
                 self.conn.execute("UPDATE legs SET status = ? WHERE leg_id = ?", (status, leg_id))
             self.conn.commit()
+
+    def update_live_leg(self, leg_id: int, score: str | None) -> None:
+        """Store the latest live score and restart its cash-out cooldown on change."""
+        now = datetime.now(UTC).isoformat()
+        with self.db_lock:
+            rows = self.fetch_rows(
+                "SELECT final_score, live_score_changed_at FROM legs WHERE leg_id = ?",
+                (leg_id,),
+            )
+            if not rows:
+                raise KeyError(f"Leg {leg_id} not found")
+            previous_score, changed_at = rows[0]
+            if score is not None and (score != previous_score or changed_at is None):
+                changed_at = now
+            if score is None:
+                self.conn.execute(
+                    "UPDATE legs SET status = ? WHERE leg_id = ?",
+                    (Outcome.LIVE, leg_id),
+                )
+            else:
+                self.conn.execute(
+                    """UPDATE legs
+                       SET status = ?, final_score = ?, live_score_changed_at = ?
+                       WHERE leg_id = ?""",
+                    (Outcome.LIVE, score, changed_at, leg_id),
+                )
+            self.conn.commit()
+
+    def update_live_odds(self, leg_id: int, live_odds: float | None) -> None:
+        """Persist the latest live price for a leg, clearing it when unavailable."""
+        if live_odds is not None and (not math.isfinite(live_odds) or live_odds <= 0):
+            return
+        with self.db_lock:
+            self.conn.execute(
+                """UPDATE legs
+                   SET live_odds = ?, live_odds_at = ?
+                   WHERE leg_id = ? AND status = 'Live'""",
+                (live_odds, datetime.now(UTC).isoformat() if live_odds is not None else None, leg_id),
+            )
+            self.conn.commit()
+
+    def cash_out_slip(self, slip_id: int, threshold_pct: float | None = None) -> dict[str, float | str]:
+        """Settle an open slip at its current estimated gross return."""
+        if threshold_pct is not None and (not math.isfinite(threshold_pct) or not 0 <= threshold_pct <= 100):
+            raise ValueError("Cash-out threshold must be between 0 and 100")
+
+        with self.db_lock:
+            slip_rows = self.fetch_rows(
+                "SELECT total_odds, units, cashout_return FROM slips WHERE slip_id = ?",
+                (slip_id,),
+            )
+            if not slip_rows:
+                raise KeyError(f"Slip {slip_id} not found")
+            total_odds, units, existing_return = slip_rows[0]
+            if existing_return is not None:
+                raise ValueError("Slip has already been cashed out")
+
+            leg_rows = self.fetch_rows(
+                "SELECT status, odds, live_odds, live_odds_at, live_score_changed_at FROM legs WHERE slip_id = ?",
+                (slip_id,),
+            )
+            status = self._derive_slip_status([row["status"] for row in leg_rows])
+            if status not in (Outcome.PENDING, Outcome.LIVE):
+                raise ValueError("Only pending or live slips can be cashed out")
+
+            estimate = estimate_cashout(
+                float(total_odds),
+                float(units),
+                [
+                    {
+                        "status": row["status"],
+                        "odds": row["odds"],
+                        "live_odds": row["live_odds"],
+                        "live_odds_at": row["live_odds_at"],
+                        "live_score_changed_at": row["live_score_changed_at"],
+                    }
+                    for row in leg_rows
+                ],
+            )
+            if estimate is None:
+                raise ValueError("Cash-out value is unavailable for this slip")
+            cashout_return = estimate["cashout_value"]
+            if threshold_pct is not None:
+                maximum_return = float(total_odds) * float(units)
+                potential_profit = maximum_return - float(units)
+                threshold_return = float(units) + potential_profit * threshold_pct / 100
+                if cashout_return < threshold_return and not math.isclose(
+                    cashout_return,
+                    threshold_return,
+                    rel_tol=1e-12,
+                    abs_tol=1e-12,
+                ):
+                    raise CashoutThresholdNotMet("Cash-out threshold has not been reached")
+
+            cashout_at = datetime.now(UTC).isoformat()
+            cursor = self.conn.execute(
+                """UPDATE slips
+                   SET cashout_return = ?, cashout_at = ?
+                   WHERE slip_id = ? AND cashout_return IS NULL""",
+                (cashout_return, cashout_at, slip_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Slip has already been cashed out")
+            self.conn.commit()
+            return {
+                "cashout_return": cashout_return,
+                "cashout_profit": cashout_return - float(units),
+                "cashout_at": cashout_at,
+            }
 
     # ══════════════════════════════════════════════════════════════════════════
     # Private helpers
@@ -1425,6 +1492,9 @@ class BetAssistant(BaseStorageManager):
             profile,
             total_odds,
             units,
+            cashout_return,
+            cashout_at,
+            leg_id,
             match,
             dt,
             market,
@@ -1436,6 +1506,9 @@ class BetAssistant(BaseStorageManager):
             predictions_json,
             final_score,
             odds_history_json,
+            live_odds,
+            live_odds_at,
+            live_score_changed_at,
         ) in rows:
             if slip_id not in slips:
                 slips[slip_id] = BetSlip(
@@ -1445,6 +1518,8 @@ class BetAssistant(BaseStorageManager):
                     total_odds=total_odds,
                     units=units,
                     legs=[],
+                    cashout_return=cashout_return,
+                    cashout_at=cashout_at,
                 )
 
             if match:
@@ -1474,6 +1549,7 @@ class BetAssistant(BaseStorageManager):
 
                 slips[slip_id].legs.append(
                     BetLeg(
+                        leg_id=leg_id,
                         match_name=match,
                         datetime=leg_dt,
                         market=market,
@@ -1485,6 +1561,9 @@ class BetAssistant(BaseStorageManager):
                         predictions=predictions,
                         final_score=final_score,
                         odds_history=odds_history,
+                        live_odds=live_odds,
+                        live_odds_at=live_odds_at,
+                        live_score_changed_at=live_score_changed_at,
                     )
                 )
 

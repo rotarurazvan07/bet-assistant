@@ -2,7 +2,7 @@
 
 Builds minimal synthetic HTML matching each finder's ACTUAL selectors/regex,
 with FUTURE dates (2035+) so fixtures stay valid for decades (parse tests patch
-validate_match_date — decision). Predictz/SoccerVista use TODAY+1 closest-year
+validate_match_date — decision). Predictz uses TODAY+1 closest-year
 dates because their year-search is +-1-year bounded.
 
 Run:  cd bet_crawler && ../.venv/bin/python tests/fixtures/generate_fixtures.py
@@ -240,37 +240,6 @@ XGSCORE_FINISHED = """<html><body>
 
 XGSCORE_BROKEN = "<html><body><p>loading...</p></body></html>"
 
-# ─── soccervista per_league ──────────────────────────────────────────────────
-
-SV_LG_DATE = TOMORROW.strftime("%d %b")  # closest-year resolution
-
-SOCCERVISTA_LEAGUE = f"""<html><body>
-<div><h2>Upcoming Predictions</h2>
-<table><tbody>
-<tr><td>{SV_LG_DATE}</td><td><span>x</span><span>Arsenal</span></td>
-    <td>vs</td><td><span>Chelsea</span></td><td>1</td><td>x</td><td>2:1</td>
-    <a href="/fr/match/arsenal-chelsea/">detail</a></td></tr>
-</tbody></table></div>
-</body></html>"""
-
-SOCCERVISTA_LEAGUE_BROKEN = "<html><body><h1>Predictions</h1></body></html>"
-
-# ─── soccervista per_match ───────────────────────────────────────────────────
-
-SV_LD = '{"@type": ["Event", "SportsEvent"], "homeTeam": {"name": "Arsenal"}, "awayTeam": {"name": "Chelsea"}, "startDate": "2035-06-15T19:45"}'
-
-SV_PRED_SCRIPT = 'var state = {"correctScorePrediction": {"score": "2:1", "probability": "31%"}};'
-
-SOCCERVISTA_MATCH = f"""<html><body>
-<script type="application/ld+json">{SV_LD}</script>
-<script>{SV_PRED_SCRIPT}</script>
-<a class="odds-link-1">2.10</a><a class="odds-link-X">3.40</a><a class="odds-link-2">3.75</a>
-<a class="odds-link-over-2.5">1.70</a><a class="odds-link-under-2.5">2.10</a>
-<a class="odds-link-yes">1.85</a><a class="odds-link-no">1.95</a>
-</body></html>"""
-
-SOCCERVISTA_MATCH_BROKEN = "<html><body><h1>Arsenal vs Chelsea</h1></body></html>"
-
 # ─── footballpredictions ─────────────────────────────────────────────────────
 
 FOOTBALLPREDICTIONS_LEAGUE = """<html><body>
@@ -493,10 +462,6 @@ if __name__ == "__main__":
     w("xgscore", "match.html", XGSCORE_MATCH)
     w("xgscore", "finished.html", XGSCORE_FINISHED)
     w("xgscore", "broken.html", XGSCORE_BROKEN)
-    w("soccervista", "league.html", SOCCERVISTA_LEAGUE)
-    w("soccervista", "league_broken.html", SOCCERVISTA_LEAGUE_BROKEN)
-    w("soccervista", "match.html", SOCCERVISTA_MATCH)
-    w("soccervista", "match_broken.html", SOCCERVISTA_MATCH_BROKEN)
     w("footballpredictions", "league.html", FOOTBALLPREDICTIONS_LEAGUE)
     w("footballpredictions", "broken.html", FOOTBALLPREDICTIONS_BROKEN)
     w("footballbettingtips", "page.html", FOOTBALLBETTINGTIPS_PAGE)

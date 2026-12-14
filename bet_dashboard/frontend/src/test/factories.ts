@@ -61,6 +61,7 @@ export function makeMatchesPage(overrides: Partial<MatchesPage> = {}): MatchesPa
 
 export function makeBetLeg(overrides: Partial<BetLeg> = {}): BetLeg {
     return {
+        leg_id: 1,
         match_name: 'Arsenal vs Chelsea',
         datetime: '2026-09-25T15:00:00',
         market: 'home',
@@ -90,7 +91,7 @@ export function makeSlip(overrides: Partial<BetSlip> = {}): BetSlip {
 
 export function makeSlipStats(overrides: Partial<SlipStats> = {}): SlipStats {
     return {
-        total_settled: 3, total_won_count: 2,
+        total_settled: 3, total_decided_count: 3, total_won_count: 2, total_cashed_out_count: 0,
         win_rate: 66.67, implied_win_rate: 52.63, edge: 14.04,
         total_units_bet: 3.0, gross_return: 5.8, net_profit: 2.8,
         initial_bankroll: 1.0, bankroll: 3.8,
@@ -246,9 +247,9 @@ export function makeServicesData(overrides: Partial<ServicesData> = {}): Service
         },
         server_time: '2026-09-24T12:00:00',
         profile_schedules: [
-            { name: 'low', auto_generate: true, generate_hour: 8, generate_minute: 30, units: 1.0, target_payout: null, stake_mode: 'units', run_daily_count: 1, order: 0, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
-            { name: 'medium', auto_generate: true, generate_hour: 10, generate_minute: 0, units: null, target_payout: 50.0, stake_mode: 'payout', run_daily_count: 2, order: 1, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
-            { name: 'high_risk', auto_generate: false, generate_hour: 12, generate_minute: 15, units: null, target_payout: null, stake_mode: 'units', run_daily_count: 0, order: 2, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
+            { name: 'low', auto_generate: true, generate_hour: 8, generate_minute: 30, units: 1.0, target_payout: null, stake_mode: 'units', run_daily_count: 1, order: 0, cash_out_threshold: 100, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
+            { name: 'medium', auto_generate: true, generate_hour: 10, generate_minute: 0, units: null, target_payout: 50.0, stake_mode: 'payout', run_daily_count: 2, order: 1, cash_out_threshold: 100, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
+            { name: 'high_risk', auto_generate: false, generate_hour: 12, generate_minute: 15, units: null, target_payout: null, stake_mode: 'units', run_daily_count: 0, order: 2, cash_out_threshold: 100, last_generated_at: null, next_run_at: null, last_run_status: null, last_run_error: null },
         ],
         ...overrides,
     };
@@ -265,6 +266,7 @@ export function makeProfileSchedule(overrides: Partial<ProfileSchedule> = {}): P
         stake_mode: 'units',
         run_daily_count: 1,
         order: 0,
+        cash_out_threshold: 100,
         last_generated_at: null,
         next_run_at: null,
         last_run_status: null,
@@ -289,6 +291,7 @@ export function makeProfile(overrides: Partial<Profile> = {}): Profile {
         max_leg_odds: 10.0, tol_lower: null, tol_upper: null,
         balance_decay: 'gaussian', min_pick_quality: null,
         odds_movement_weight: null, odds_movement_strength_min: null,
+        cash_out: false, cash_out_threshold: 100,
         ...overrides,
     };
 }

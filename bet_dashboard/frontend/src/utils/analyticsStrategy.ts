@@ -49,7 +49,8 @@ export interface StrategyMetrics {
  */
 export function computeStrategy(data: Partial<AnalyticsData> | null | undefined): StrategyMetrics {
     const stats = data?.stats;
-    const sampleSize = stats?.total_settled ?? 0;
+    const sampleSize = stats?.total_decided_count
+        ?? Math.max(0, (stats?.total_settled ?? 0) - (stats?.total_cashed_out_count ?? 0));
     const isLowSample = sampleSize < 10;
 
     const actualWinRate = stats?.win_rate ?? 0;

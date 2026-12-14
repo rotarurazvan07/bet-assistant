@@ -232,11 +232,17 @@ export function BetLegRow({ leg, liveData = {} }: BetLegRowProps) {
         includeYear: false
     });
     const legStatusColor = getStatusColor(leg.status);
-    const live = liveData[leg.match_name];
+    const live = leg.leg_id != null ? liveData[String(leg.leg_id)] : undefined;
+    const liveOdds = live ? live.live_odds : leg.live_odds;
+    const liveScore = live?.score ?? leg.final_score ?? undefined;
+    const hasLiveOdds = leg.status === 'Live'
+        && typeof liveOdds === 'number'
+        && Number.isFinite(liveOdds)
+        && liveOdds > 0;
 
     let marketOddsColor: string;
     if (leg.status === 'Live') {
-        const potentialColor = getPotentialStatusColor(leg, live?.score);
+        const potentialColor = getPotentialStatusColor(leg, liveScore);
         marketOddsColor = potentialColor || legStatusColor;
     } else {
         marketOddsColor = legStatusColor;
@@ -292,26 +298,53 @@ export function BetLegRow({ leg, liveData = {} }: BetLegRowProps) {
                     </div>
                     <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap">
                         <span
-                            className="font-display font-bold text-[11px] sm:text-sm px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full"
+                            className={`font-display font-bold rounded-full ${hasLiveOdds ? 'flex items-center gap-2.5 px-3 py-1.5 sm:px-4 sm:py-2 leading-tight' : 'text-[11px] sm:text-sm px-2.5 py-1 sm:px-3 sm:py-1.5'}`}
                             style={{
                                 background: 'var(--bg-card)',
                                 border: `2px solid ${marketOddsColor}`,
                                 color: 'white'
                             }}
                         >
-                            {marketLabel(leg.market)} @{leg.odds.toFixed(2)}
+                            {hasLiveOdds ? (
+                                <>
+                                    <span className="text-xs sm:text-sm">
+                                        {marketLabel(leg.market)}
+                                    </span>
+                                    <span aria-hidden="true" className="self-stretch border-l" style={{ borderColor: 'var(--border-strong)' }} />
+                                    <span className="flex flex-col items-center gap-1">
+                                        <span aria-label={`Entry odds ${leg.odds.toFixed(2)}`} className="text-xs sm:text-sm">
+                                            {leg.odds.toFixed(2)}
+                                        </span>
+                                        <span className="h-px w-full" style={{ background: 'var(--border-strong)' }} />
+                                        <span
+                                            className="font-mono text-xs sm:text-sm font-bold animate-pulse"
+                                            style={{ color: 'var(--live)' }}
+                                            role="group"
+                                            aria-label={`Live odds ${liveOdds.toFixed(2)}`}
+                                        >
+                                            {liveOdds.toFixed(2)}
+                                        </span>
+                                    </span>
+                                </>
+                            ) : (
+                                `${marketLabel(leg.market)} @${leg.odds.toFixed(2)}`
+                            )}
                         </span>
-                        {live && leg.status === 'Live' && (
+                        {leg.status === 'Live' && (live || liveScore || liveOdds != null) && (
                             <div className="flex flex-col items-center gap-0.5">
-                                <span
-                                    className="font-mono text-xs sm:text-sm font-bold px-2 py-0.5 sm:py-1 rounded animate-pulse"
-                                    style={{ background: 'var(--live-bg)', color: 'var(--live)' }}
-                                >
-                                    {live.score}
-                                </span>
-                                <span className="font-mono text-[9px] sm:text-[11px] font-bold" style={{ color: 'var(--live)' }}>
-                                    {live.minute}
-                                </span>
+                                {liveScore && (
+                                    <span
+                                        className="font-mono text-xs sm:text-sm font-bold px-2 py-0.5 sm:py-1 rounded animate-pulse"
+                                        style={{ background: 'var(--live-bg)', color: 'var(--live)' }}
+                                    >
+                                        {liveScore}
+                                    </span>
+                                )}
+                                {live?.minute && (
+                                    <span className="font-mono text-[11px] sm:text-[13px] font-bold" style={{ color: 'var(--live)' }}>
+                                        {live.minute}
+                                    </span>
+                                )}
                             </div>
                         )}
                     </div>
@@ -326,7 +359,10 @@ export function BetLegRow({ leg, liveData = {} }: BetLegRowProps) {
 interface SlipCardProps {
     slip: BetSlip;
     liveData?: LiveData;
+    cashoutThreshold?: number;
     onDelete?: (id: number) => void;
+    onCashout?: (id: number) => void;
+    cashoutPending?: boolean;
     onCardClick?: () => void;
 }
 
@@ -342,62 +378,33 @@ function sortSlipLegs(legs: BetLeg[]): BetLeg[] {
     });
 }
 
-function getSlipWinChance(legs: BetLeg[]): number | null {
-    if (legs.some(leg => leg.status === 'Lost')) return null;
-
-    const unsettledLegs = legs.filter(leg => leg.status === 'Pending' || leg.status === 'Live');
-    if (unsettledLegs.length === 0 || unsettledLegs.some(leg => !Number.isFinite(leg.odds) || leg.odds < 1)) {
-        return null;
-    }
-
-    const probability = unsettledLegs.reduce((chance, leg) => chance / leg.odds, 1);
-    return Math.min(probability * 100, 100);
-}
-
-function WinChanceGauge({ chance, compact = false }: { chance: number; compact?: boolean }) {
-    return (
-        <div
-            className={compact ? 'min-w-[72px] flex-1' : 'w-full'}
-            title="Estimated chance from the original odds on unsettled legs"
-        >
-            {!compact && (
-                <div className="mb-2 flex items-center justify-between gap-3">
-                    <span className="text-xs font-mono uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
-                        Estimated chance
-                    </span>
-                </div>
-            )}
-            <div
-                className={`relative overflow-hidden rounded-full ${compact ? 'h-5' : 'h-7'}`}
-                style={{ background: 'var(--bg-raised)' }}
-                role="progressbar"
-                aria-label="Estimated chance"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={chance}
-                aria-valuetext={`${chance.toFixed(1)}% estimated chance`}
-            >
-                <div
-                    className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300"
-                    style={{
-                        width: `${chance}%`,
-                        background: 'linear-gradient(90deg, var(--loss), var(--pending), var(--win))',
-                    }}
-                />
-                <span
-                    className={`absolute inset-0 flex items-center justify-center font-mono font-bold text-white ${compact ? 'text-[10px]' : 'text-xs'}`}
-                    style={{ textShadow: '0 1px 3px rgba(0, 0, 0, .95)' }}
-                >
-                    {chance.toFixed(1)}%
-                </span>
-            </div>
-        </div>
-    );
-}
-
-export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCardProps) {
+export function SlipCard({
+    slip,
+    liveData = {},
+    cashoutThreshold,
+    onDelete,
+    onCashout,
+    cashoutPending = false,
+    onCardClick,
+}: SlipCardProps) {
     const { timezone } = useConfigTimezone();
     const zone = timezone || 'UTC';
+    const cashoutValue = typeof slip.cashout_value === 'number' && Number.isFinite(slip.cashout_value)
+        ? slip.cashout_value
+        : null;
+    const cashoutProfit = cashoutValue !== null && Number.isFinite(slip.units)
+        ? Number((cashoutValue - slip.units).toFixed(2))
+        : null;
+    const potentialProfit = slip.total_odds * slip.units - slip.units;
+    const cashoutPercentage = cashoutValue !== null && potentialProfit > 0 && Number.isFinite(potentialProfit)
+        ? Math.max(0, Math.min(100, ((cashoutValue - slip.units) / potentialProfit) * 100))
+        : null;
+    const thresholdPercentage = typeof cashoutThreshold === 'number'
+        && Number.isFinite(cashoutThreshold)
+        && cashoutThreshold >= 0
+        && cashoutThreshold <= 100
+        ? cashoutThreshold
+        : null;
     // Tick the wall clock once a minute so the upcoming-match countdown refreshes
     // without calling an impure time source during render.
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -435,8 +442,6 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
         live: slip.legs.filter(leg => leg.status === 'Live').length,
         pending: slip.legs.filter(leg => leg.status === 'Pending').length,
     };
-    const winChance = getSlipWinChance(slip.legs);
-
     return (
         <div
             className={`flex flex-col rounded-lg overflow-hidden fade-in bg-[var(--bg-card)] border-l-4 cursor-pointer hover:brightness-110 transition-all slip-${slip.slip_status.toLowerCase()}`}
@@ -458,7 +463,12 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
                     <BaseBadge status={getStatusBadge(slip.slip_status)}>
                         {slip.slip_status}
                     </BaseBadge>
-                    {slip.slip_status === 'Pending' && onDelete && (
+                    {slip.cashout_return != null && (
+                        <span className="text-[10px] font-mono text-[var(--text-secondary)]">
+                            Cashed out · {slip.cashout_return.toFixed(2)}u
+                        </span>
+                    )}
+                    {slip.slip_status === 'Pending' && slip.cashout_return == null && onDelete && (
                         <button className="btn-icon" onClick={(e) => { e.stopPropagation(); onDelete(slip.slip_id); }} title="Delete slip">
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <polyline points="3 6 5 6 21 6"></polyline>
@@ -485,7 +495,6 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
                 {legStatusCounts.pending > 0 && (
                     <span style={{ color: 'var(--pending)' }}>{legStatusCounts.pending} pending</span>
                 )}
-                {winChance !== null && <WinChanceGauge chance={winChance} compact />}
             </div>
 
             {/* Legs - using the recycled BetLegRow component for each displayed leg */}
@@ -512,21 +521,81 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
             </div>
 
             {/* Footer */}
-            <div className="p-3 mt-auto flex justify-between items-center rounded-b-lg"
+            <div className="p-3 mt-auto flex items-center gap-3 rounded-b-lg"
                 style={{ background: 'var(--bg-raised)' }}>
-                <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-3 text-sm">
-                        <span className="font-mono" style={{ color: 'white' }}>
-                            {slip.units}u
-                        </span>
-                        <span className="font-mono" style={{ color: 'white' }}>
-                            @ {slip.total_odds.toFixed(2)}
-                        </span>
-                    </div>
+                <div className="flex shrink-0 items-center gap-3 text-sm">
+                    <span className="font-mono" style={{ color: 'white' }}>{slip.units}u</span>
+                    <span className="font-mono" style={{ color: 'white' }}>@ {slip.total_odds.toFixed(2)}</span>
                 </div>
+                {['Pending', 'Live'].includes(slip.slip_status) && slip.cashout_return == null && onCashout && (
+                    <button
+                        type="button"
+                        className="btn-ghost relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden text-[10px] disabled:cursor-not-allowed disabled:opacity-40"
+                        disabled={cashoutPending || cashoutValue === null}
+                        onClick={event => {
+                            event.stopPropagation();
+                            onCashout(slip.slip_id);
+                        }}
+                        aria-label={cashoutValue === null
+                            ? `Cash out slip ${slip.slip_id} temporarily unavailable`
+                            : `Cash out slip ${slip.slip_id} for ${cashoutValue.toFixed(2)} units`}
+                        aria-description={cashoutPercentage === null
+                            ? undefined
+                            : `${cashoutPercentage.toFixed(1)}% of potential profit${thresholdPercentage === null ? '' : `; profile threshold ${thresholdPercentage}%`}`}
+                        title={cashoutValue === null
+                            ? 'Waiting for a fresh live quote after the score-change cooldown.'
+                            : thresholdPercentage === null
+                                ? undefined
+                                : `Automatic cash-out threshold: ${thresholdPercentage}% of potential profit`}
+                    >
+                        <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 left-0 transition-[width]"
+                            style={{
+                                width: `${cashoutPercentage ?? 0}%`,
+                                background: 'var(--live-border)',
+                            }}
+                        />
+                        {thresholdPercentage !== null && (
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-y-0 z-[1] border-l-2 border-dashed border-[var(--pending)]"
+                                style={{ left: `${thresholdPercentage}%` }}
+                            />
+                        )}
+                        <span className="relative z-[2] flex w-full min-w-0 items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-baseline gap-1.5 truncate">
+                                {cashoutPending
+                                    ? 'CO…'
+                                    : cashoutValue === null
+                                        ? 'CO unavailable'
+                                        : (
+                                            <>
+                                                <span className="shrink-0 text-[9px] font-semibold">CO</span>
+                                                <span className="shrink-0 font-mono text-base font-bold">
+                                                    {cashoutValue.toFixed(2)}u
+                                                </span>
+                                                {cashoutProfit !== null && (
+                                                    <span
+                                                        className="shrink-0 font-mono text-[10px]"
+                                                        style={{ color: cashoutProfit >= 0 ? 'var(--win)' : 'var(--loss)' }}
+                                                    >
+                                                        {cashoutProfit > 0 ? '+' : ''}{cashoutProfit.toFixed(2)}u
+                                                    </span>
+                                                )}
+                                            </>
+                                        )}
+                            </span>
+                            {cashoutPercentage !== null && (
+                                <span className="shrink-0">{cashoutPercentage.toFixed(1)}%</span>
+                            )}
+                        </span>
+                    </button>
+                )}
                 {/* For pending slips, show time to next match; for won/lost, show profit */}
-                <div className="font-mono font-bold text-sm">
-                    {slip.slip_status === 'Pending' ? (
+                <div className="flex shrink-0 items-center gap-2">
+                    <div className="font-mono font-bold text-sm">
+                    {slip.slip_status === 'Pending' && slip.cashout_return == null ? (
                         (() => {
                             // Find the earliest leg datetime that is in the future
                             const upcomingLegs = slip.legs
@@ -553,7 +622,7 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
                             return <span style={{ color: 'var(--text-primary)' }}>Next match in {mins}m</span>;
                         })()
                     ) : (() => {
-                        const netProfit = calculateNetProfit(slip.slip_status, slip.total_odds, slip.units);
+                        const netProfit = calculateNetProfit(slip.slip_status, slip.total_odds, slip.units, slip.cashout_return);
                         if (netProfit !== null) {
                             const isPositive = netProfit > 0;
                             const color = isPositive ? 'var(--win)' : 'var(--loss)';
@@ -561,6 +630,7 @@ export function SlipCard({ slip, liveData = {}, onDelete, onCardClick }: SlipCar
                         }
                         return null;
                     })()}
+                    </div>
                 </div>
             </div>
         </div>
@@ -605,8 +675,6 @@ export function SlipDetailModal({ slip, liveData = {}, onClose }: SlipDetailModa
             ? [{ label: 'Pending', count: legStatusCounts.pending, color: 'var(--pending)' }]
             : []),
     ];
-    const winChance = getSlipWinChance(slip.legs);
-
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             {/* Backdrop */}
@@ -636,6 +704,11 @@ export function SlipDetailModal({ slip, liveData = {}, onClose }: SlipDetailModa
                             <BaseBadge status={getStatusBadge(slip.slip_status)}>
                                 {slip.slip_status}
                             </BaseBadge>
+                            {slip.cashout_return != null && (
+                                <p className="text-xs font-mono mt-1" style={{ color: 'var(--text-secondary)' }}>
+                                    Cashed out for {slip.cashout_return.toFixed(2)}u
+                                </p>
+                            )}
                         </div>
                         <div>
                             <p className="text-xs font-mono uppercase" style={{ color: 'var(--text-secondary)' }}>Stake</p>
@@ -657,8 +730,8 @@ export function SlipDetailModal({ slip, liveData = {}, onClose }: SlipDetailModa
                         </div>
                         {/* Show potential win or net profit in header */}
                         {(() => {
-                            const netProfit = calculateNetProfit(slip.slip_status, slip.total_odds, slip.units);
-                            if (slip.slip_status === 'Pending' || slip.slip_status === 'Live') {
+                            const netProfit = calculateNetProfit(slip.slip_status, slip.total_odds, slip.units, slip.cashout_return);
+                            if ((slip.slip_status === 'Pending' || slip.slip_status === 'Live') && slip.cashout_return == null) {
                                 // Potential Win = (total_odds * units) - units
                                 const potentialWin = slip.total_odds * slip.units - slip.units;
                                 return (
@@ -675,7 +748,7 @@ export function SlipDetailModal({ slip, liveData = {}, onClose }: SlipDetailModa
                                 return (
                                     <div className="text-right">
                                         <p className="text-xs font-mono uppercase" style={{ color: 'var(--text-secondary)' }}>
-                                            {isPositive ? 'Profit' : 'Loss'}
+                                            {slip.cashout_return != null ? 'Cash-out P&L' : isPositive ? 'Profit' : 'Loss'}
                                         </p>
                                         <p className="text-2xl font-bold" style={{ color }}>
                                             {isPositive ? '+' : ''}{netProfit.toFixed(2)}u
@@ -709,12 +782,6 @@ export function SlipDetailModal({ slip, liveData = {}, onClose }: SlipDetailModa
                         </div>
                     ))}
                 </div>
-
-                {winChance !== null && (
-                    <div className="border-b px-6 py-4" style={{ borderColor: 'var(--border)' }}>
-                        <WinChanceGauge chance={winChance} />
-                    </div>
-                )}
 
                 {/* Legs List - using the exact same BetLegRow component! */}
                 <div className="flex-1 overflow-y-auto p-6 space-y-3">

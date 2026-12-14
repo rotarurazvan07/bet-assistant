@@ -132,18 +132,3 @@ def runner_sets_config():
         "local": ["gamma"],
         "test": ["delta"],
     }
-
-
-def make_result_html_ft(score="2:1") -> str:
-    """Result page HTML that parses as finished (FT) with a score."""
-    return f'<html><body><div id="status-container">FT</div><div id="livescore-container">{score}</div></body></html>'
-
-
-def make_result_html_live(minute="63'", score="1:0") -> str:
-    """Result page HTML that parses as LIVE at minute with a score."""
-    return f"<html><body><div id=\"status-container\">{minute}</div><div id='livescore-container'>{score}</div></body></html>"
-
-
-def make_result_html_pending() -> str:
-    """Result page HTML with no status markers -> parses as PENDING."""
-    return "<html><body><p>Upcoming fixtures and odds preview.</p></body></html>"

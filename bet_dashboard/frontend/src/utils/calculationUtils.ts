@@ -63,10 +63,15 @@ export function getRiskLabel(score: number): string {
 export function calculateNetProfit(
     slipStatus: string,
     totalOdds: number,
-    units: number
+    units: number,
+    cashoutReturn?: number | null,
 ): number | null {
     const totalStake = units;
     const potentialReturn = totalOdds * units;
+
+    if (cashoutReturn != null) {
+        return cashoutReturn - totalStake;
+    }
 
     switch (slipStatus) {
         case 'Won':

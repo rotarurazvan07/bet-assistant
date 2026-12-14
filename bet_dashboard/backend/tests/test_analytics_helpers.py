@@ -563,6 +563,27 @@ class TestProfileScatter:
         slips = [make_slip(profile="p", slip_status="Pending")]
         assert _profile_scatter(slips) == []
 
+    def test_cashouts_contribute_realized_profit_but_not_win_rate(self) -> None:
+        slips = [
+            make_slip(profile="p", slip_status="Won", total_odds=2.0, units=1.0),
+            make_slip(
+                profile="p",
+                slip_status="Lost",
+                total_odds=4.0,
+                units=2.0,
+                cashout_return=3.0,
+                slip_id=2,
+            ),
+        ]
+
+        point = _profile_scatter(slips)[0]
+        assert point["volume"] == 2
+        assert point["decided"] == 2
+        assert point["cashed_out"] == 1
+        assert point["win_rate"] == 50.0
+        assert point["avg_odds"] == 3.0
+        assert point["net_profit"] == 2.0
+
     def test_multiple_profiles_separated(self) -> None:
         slips = [
             make_slip(profile="a", slip_status="Won"),
@@ -626,6 +647,23 @@ def test_pending_slips_contribute_nothing_to_market_breakdown() -> None:
     """Only settled slips aggregate into market-level totals."""
     slips = [make_slip(slip_id=1, slip_status="Pending")]
     assert _market_breakdown(slips) == []
+
+
+def test_settled_legs_from_cashed_out_slips_contribute_to_market_breakdown() -> None:
+    slip = make_slip(
+        slip_status="Live",
+        cashout_return=2.0,
+        legs=[
+            make_leg(status="Won", result_url="https://x.test/won"),
+            make_leg(status="Live", result_url="https://x.test/live"),
+        ],
+    )
+
+    rows = _market_breakdown([slip])
+
+    assert len(rows) == 1
+    assert rows[0]["won"] == 1
+    assert rows[0]["lost"] == 0
 
 
 def test_pending_slips_contribute_nothing_to_league_breakdown() -> None:

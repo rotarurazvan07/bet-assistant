@@ -393,6 +393,22 @@ class TestProfileSchedulesAPI:
         assert by_name["b_new"]["order"] < by_name["a_old"]["order"]
         assert [r["order"] for r in rows] == list(range(len(rows)))
 
+    def test_get_cash_out_threshold_migrates_disabled_legacy_profiles_to_100(self, env) -> None:
+        _save_profiles(
+            env.app,
+            {
+                "legacy_off": {**PROFILE, "cash_out": False, "cash_out_threshold": 83},
+                "legacy_on": {**PROFILE, "cash_out": True, "cash_out_threshold": 75},
+                "new": {**PROFILE, "cash_out_threshold": 60},
+            },
+        )
+
+        rows = {row["name"]: row for row in env.app.get_profile_schedules()}
+
+        assert rows["legacy_off"]["cash_out_threshold"] == 100
+        assert rows["legacy_on"]["cash_out_threshold"] == 75
+        assert rows["new"]["cash_out_threshold"] == 60
+
     def test_save_profile_schedules_merges_without_dropping_keys(self, env) -> None:
         """[P0] POSTed rows merge into YAML and keep unrelated profile keys."""
         _save_profiles(env.app, {"p": {**PROFILE, "run_daily_count": 1}})
@@ -406,6 +422,7 @@ class TestProfileSchedulesAPI:
                     "units": 3.0,
                     "target_payout": 25.0,
                     "order": 5,
+                    "cash_out_threshold": 65,
                 }
             ]
         )
@@ -416,8 +433,28 @@ class TestProfileSchedulesAPI:
         assert stored["units"] == 3.0
         assert stored["target_payout"] == 25.0
         assert stored["order"] == 5
+        assert stored["cash_out_threshold"] == 65
+        assert stored["cash_out"] is True
         assert stored["run_daily_count"] == 1  # untouched keys survive
         assert stored["target_odds"] == PROFILE["target_odds"]
+
+    def test_saving_cash_out_threshold_100_disables_automatic_cash_out(self, env) -> None:
+        _save_profiles(env.app, {"p": {**PROFILE, "cash_out": True, "cash_out_threshold": 80}})
+
+        env.app.save_profile_schedules([{"name": "p", "cash_out_threshold": 100}])
+
+        stored = env.app.settings.get("profiles")["p"]
+        assert stored["cash_out_threshold"] == 100
+        assert stored["cash_out"] is False
+
+    def test_saving_schedule_without_cash_out_threshold_preserves_existing_value(self, env) -> None:
+        _save_profiles(env.app, {"p": {**PROFILE, "cash_out": True, "cash_out_threshold": 80}})
+
+        env.app.save_profile_schedules([{"name": "p", "cash_out_threshold": None}])
+
+        stored = env.app.settings.get("profiles")["p"]
+        assert stored["cash_out_threshold"] == 80
+        assert stored["cash_out"] is True
 
     def test_save_profile_schedules_stake_mode_switch_preserves_both_fields(self, env) -> None:
         """[P0]: switching stake_mode units→payout keeps BOTH values on
