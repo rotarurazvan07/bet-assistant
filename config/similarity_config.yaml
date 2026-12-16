@@ -387,6 +387,16 @@ synonyms:
 
   # ── Eastern European clubs ──────────────────────────────────────────────────────
   "dynamo k.": "dynamo kyiv"
+  "jablonec 97": "jablonec"
+  "univ. craiova": "craiova"
+  "cs univ craiova": "craiova"
+  "cs universitatea craiova": "craiova"
+  "universitatea craiova": "craiova"
+
+  # ── Andorran clubs ──────────────────────────────────────────────────────────
+  "inter club d'escaldes": "inter escaldes"
+  "inter descaldes": "inter escaldes"
+  "inter club descaldes": "inter escaldes"
 
   # ── Greek clubs ───────────────────────────────────────────────────────────
   "olympiakos": "olympiacos"
