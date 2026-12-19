@@ -236,6 +236,7 @@ synonyms:
   "bmg": "borussia monchengladbach"
   "gladbach": "borussia monchengladbach"
   "borussia m'gladbach": "borussia monchengladbach"
+  "borussia m.gladbach": "borussia monchengladbach"
   "rb leipzig": "rasenballsport leipzig"
   "rbl": "rasenballsport leipzig"
   "hertha": "hertha berlin"
@@ -246,6 +247,8 @@ synonyms:
   "elversberg": "sv elversberg"
   "borussia d.": "borussia dortmund"
   "schalke": "schalke 04"
+  "st. pauli": "st pauli"
+  "st. gallen": "st gallen"
 
   # ── Italian clubs ──────────────────────────────────────────────────────────
   "inter": "inter milan"
