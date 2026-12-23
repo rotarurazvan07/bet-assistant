@@ -107,6 +107,11 @@ CRAWLER_KEYS:
     contributes_odds: false
     top_leagues_only: true
     max_concurrency: 1
+  footballsuper:
+    class: "FootballSuperTipsFinder"
+    contributes_odds: false
+    top_leagues_only: true
+    max_concurrency: 1
 
 RUNNER_SETS:
   actions:
@@ -117,6 +122,7 @@ RUNNER_SETS:
     - betclan
     - footballpredictions
     - soccervital
+    - footballsuper
     # - onemillionpredictions
   local:
     - whoscored

@@ -6,6 +6,7 @@ from .BetExplorerFinder import BetExplorerFinder
 from .EaglePredictFinder import EaglePredictFinder
 from .FootballBettingTipsFinder import FootballBettingTipsFinder
 from .FootballPredictionsFinder import FootballPredictionsFinder
+from .FootballSuperTipsFinder import FootballSuperTipsFinder
 from .ForebetFinder import ForebetFinder
 from .LegitPredictFinder import LegitPredictFinder
 from .OddsPortalFinder import OddsPortalFinder
@@ -22,6 +23,7 @@ from .xGScoreFinder import xGScoreFinder
 __all__ = [
     "BaseMatchFinder",
     "FootballBettingTipsFinder",
+    "FootballSuperTipsFinder",
     "ForebetFinder",
     "OneMillionPredictionsFinder",
     "PredictzFinder",
