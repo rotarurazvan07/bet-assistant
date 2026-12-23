@@ -12,6 +12,7 @@ from .OddsPortalFinder import OddsPortalFinder
 from .OneMillionPredictionsFinder import OneMillionPredictionsFinder
 from .PredictzFinder import PredictzFinder
 from .ScorePredictorFinder import ScorePredictorFinder
+from .SoccervitalFinder import SoccervitalFinder
 from .VitibetFinder import VitibetFinder
 from .WhoScoredFinder import WhoScoredFinder
 from .WinDrawWinFinder_per_league import WinDrawWinFinder_per_league
@@ -25,6 +26,7 @@ __all__ = [
     "OneMillionPredictionsFinder",
     "PredictzFinder",
     "ScorePredictorFinder",
+    "SoccervitalFinder",
     "VitibetFinder",
     "WhoScoredFinder",
     "WinDrawWinFinder_per_league",
