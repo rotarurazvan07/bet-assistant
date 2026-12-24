@@ -4,6 +4,9 @@ from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
 
+import random
+import time
+
 import re
 from datetime import datetime
 
@@ -87,17 +90,26 @@ class WinDrawWinFinder_per_league(BaseMatchFinder):
             headless=False,
         ) as session:
             for url in urls:
-                try:
-                    html = (
-                        session.session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS).html_content
-                        or ""
-                    )
-                except Exception as e:
+                html = None
+                last_error = None
+                for attempt in range(3):
+                    try:
+                        html = (
+                            session.session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS).html_content
+                            or ""
+                        )
+                        break
+                    except Exception as e:
+                        last_error = e
+                        wait = 5 * (attempt + 1) * random.uniform(0.5, 1.5)
+                        logger.warning("Retry %d/3 for %s: %s — waiting %.0fs", attempt + 1, url, e, wait)
+                        time.sleep(wait)
+                if html is None:
                     exception_event(
                         logger,
                         event="source.fetch.retry",
                         reason_code="fetch_retry_failed",
-                        message=f"Skipping windrawwin page {url}: still blocked after browser fetch: {e}",
+                        message=f"Skipping windrawwin page {url}: still blocked after browser fetch: {last_error}",
                         source_key=WINDRAWWIN_NAME,
                         url=url,
                     )

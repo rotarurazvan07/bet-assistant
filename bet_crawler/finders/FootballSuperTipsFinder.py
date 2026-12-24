@@ -16,7 +16,7 @@ from bet_framework.core.Match import *
 from .BaseMatchFinder import BaseMatchFinder
 
 FOOTBALL_SUPER_TIPS_BASE = "https://www.footballsuper.tips/"
-FOOTBALL_SUPER_TIPS_NAME = "footballsupertips"
+FOOTBALL_SUPER_TIPS_NAME = "footballsuper"
 
 # Known correct score URLs - the main page is JavaScript-rendered so we use direct URLs
 CORRECT_SCORE_URLS = [
@@ -35,7 +35,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
 
     def get_matches_urls(self):
         """Return correct score URLs for today, tomorrow, and weekend.
-        
+
         The main page is JavaScript-rendered, so we use the known URL patterns directly.
         """
         logger.info(f"{len(CORRECT_SCORE_URLS)} correct score pages to scrape: {CORRECT_SCORE_URLS}")
@@ -57,7 +57,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
 
             # Find all league groups: <div class="group w-100">
             league_groups = soup.find_all("div", class_=re.compile(r"group\s+w-100"))
-            
+
             if not league_groups:
                 logger.info(f"No league groups found in {url}")
                 return
@@ -73,7 +73,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
 
                 # Find all matches in this league: <div class="poolList"> > <a class="gamelink">
                 pool_lists = group.find_all("div", class_="poolList")
-                
+
                 for pool in pool_lists:
                     try:
                         gamelink = pool.find("a", class_="gamelink")
@@ -87,7 +87,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                         # Extract teams from .homedisp and .awaydisp
                         home_div = item.find("div", class_="homedisp")
                         away_div = item.find("div", class_="awaydisp")
-                        
+
                         if not home_div or not away_div:
                             continue
 
@@ -114,7 +114,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                             day = int(day_str)
                             month = int(month_str)
                             year = 2000 + int(year_str)  # 26 -> 2026
-                            
+
                             # Force hour/minute to 00:00 as per requirement
                             match_datetime = datetime(year, month, day, 0, 0, 0)
                         except (ValueError, IndexError) as e:
@@ -146,10 +146,10 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                         match = Match(
                             home_team=home_team,
                             away_team=away_team,
-                            datetime=match_datetime,
+                            datetime=match_datetime.replace(hour=0, minute=0, second=0, microsecond=0),
                             predictions=[score],
                             odds=None,
-                            league=None,  # No league mapping for footballsupertips
+                            league=None,  # No league mapping for footballsuper
                         )
                         self.add_match(match)
 
@@ -158,8 +158,8 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                             logger,
                             event="match.parse.failed",
                             reason_code="candidate_parse_failed",
-                            message=f"Skipping footballsupertips match on {url}: {e}",
-                            source_key="footballsupertips",
+                            message=f"Skipping footballsuper match on {url}: {e}",
+                            source_key="footballsuper",
                             url=url,
                         )
                         continue
@@ -169,7 +169,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                 logger,
                 event="page.parse.failed",
                 reason_code="page_parse_failed",
-                message=f"Failed to parse footballsupertips page {url}: {e}",
-                source_key="footballsupertips",
+                message=f"Failed to parse footballsuper page {url}: {e}",
+                source_key="footballsuper",
                 url=url,
             )
