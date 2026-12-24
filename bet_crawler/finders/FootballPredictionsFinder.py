@@ -65,33 +65,42 @@ class FootballPredictionsFinder(BaseMatchFinder):
     def _parse_page(self, url, html) -> None:
         """Parse one footballpredictions page and emit matches via callback."""
         soup = BeautifulSoup(html, "html.parser")
-        # Select all rows in the table body that contain match data (skip header)
-        all_anchors = soup.select("table.table-tips tbody tr:has(td)")  # tr elements with <td> (data rows)
-        logger.info(f"Found {len(all_anchors)} matches to scan")
+        cards = soup.find_all("div", class_="fp-hub-card-match")
+        logger.info(f"Found {len(cards)} matches to scan")
 
-        for row in all_anchors:
+        for card in cards:
             try:
                 # --- Team names ---
-                team_wrappers = row.find_all("span", class_="table-tips__team-wrapper")
-                home_team = team_wrappers[0].find("span").get_text(strip=True)
-                away_team = team_wrappers[1].find("span").get_text(strip=True)
+                teams = card.find_all("span", class_="fp-hub-card-name")
+                if len(teams) < 2:
+                    continue
+                home_team = teams[0].get_text(strip=True)
+                away_team = teams[1].get_text(strip=True)
 
                 # --- Date and time ---
-                date_wrapper = row.find("span", class_="table-tips__date-time-wrapper")
-                match_date_str = date_wrapper["data-datetime"]  # e.g. "2026-05-11T20:00:00+01:00"
+                time_tag = card.find("time", class_="fp-hub-card-when")
+                match_date_str = time_tag["datetime"]  # e.g. "2026-12-26T12:30:00+00:00"
                 match_date = datetime.fromisoformat(match_date_str).replace(
                     hour=0, minute=0, second=0, microsecond=0, tzinfo=None
                 )
 
-                # --- Correct score prediction ---
-                tips_td = row.find_all("td")[1]
-                # Find the <li> containing "Correct Score:" text
-                score_item = tips_td.find("li", string=re.compile(r"Correct Score:"))
-                score_text = score_item.get_text(strip=True)  # "Correct Score: 2-1"
-                home_goals, away_goals = map(int, score_text.split(": ")[1].split("-"))
+                foot = card.find_next_sibling("div", class_="fp-hub-card-foot")
+                prediction = None
+                if foot:
+                    m = re.search(r"Prediction:\s*(\d+)-(\d+)", foot.get_text(" ", strip=True))
+                    if m:
+                        prediction = Score(FOOTBALLPREDICTIONS_NAME, int(m.group(1)), int(m.group(2)))
 
-                # Build prediction object (Score is assumed to be defined elsewhere)
-                prediction = Score(FOOTBALLPREDICTIONS_NAME, home_goals, away_goals)
+                if prediction is None:
+                    exception_event(
+                        logger,
+                        event="match.parse.failed",
+                        reason_code="missing_prediction",
+                        message=f"Skipping FootballPredictions candidate on {url}: no score prediction found for {home_team} vs {away_team}",
+                        source_key="footballpredictions",
+                        url=url,
+                    )
+                    continue
 
                 # Add match to the collector
                 league = TOP_LEAGUES.get(url) if self.top_leagues_only and url in TOP_LEAGUES else None

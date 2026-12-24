@@ -4,6 +4,7 @@ from .BaseMatchFinder import BaseMatchFinder
 from .BetClanFinder import BetClanFinder
 from .BetExplorerFinder import BetExplorerFinder
 from .EaglePredictFinder import EaglePredictFinder
+from .ExtraTipsFinder import ExtraTipsFinder
 from .FootballBettingTipsFinder import FootballBettingTipsFinder
 from .FootballPredictionsFinder import FootballPredictionsFinder
 from .FootballSuperTipsFinder import FootballSuperTipsFinder
@@ -22,9 +23,16 @@ from .xGScoreFinder import xGScoreFinder
 
 __all__ = [
     "BaseMatchFinder",
+    "BetClanFinder",
+    "BetExplorerFinder",
+    "EaglePredictFinder",
+    "ExtraTipsFinder",
     "FootballBettingTipsFinder",
+    "FootballPredictionsFinder",
     "FootballSuperTipsFinder",
     "ForebetFinder",
+    "LegitPredictFinder",
+    "OddsPortalFinder",
     "OneMillionPredictionsFinder",
     "PredictzFinder",
     "ScorePredictorFinder",
@@ -34,10 +42,4 @@ __all__ = [
     "WinDrawWinFinder_per_league",
     "WinDrawWinFinder_per_match",
     "xGScoreFinder",
-    "EaglePredictFinder",
-    "LegitPredictFinder",
-    "BetClanFinder",
-    "OddsPortalFinder",
-    "BetExplorerFinder",
-    "FootballPredictionsFinder",
 ]
