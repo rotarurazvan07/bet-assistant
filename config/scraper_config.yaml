@@ -1,7 +1,6 @@
 # Web Scraper settings
 # Per-HTTP-status retry budgets (scrape-kit v0.3.0 fetcher; merges over built-in 403/429/503)
 status_retries:
-  403: 3
   408: 3
   429: 10
   500: 3
