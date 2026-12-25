@@ -114,6 +114,7 @@ updates:
       day: "monday"
       time: "07:00"
       timezone: "Europe/Bucharest"
+    target-branch: "development"
 
     open-pull-requests-limit: 10
 
@@ -147,6 +148,7 @@ updates:
       day: "monday"
       time: "07:00"
       timezone: "Europe/Bucharest"
+    target-branch: "development"
 
     open-pull-requests-limit: 10
 

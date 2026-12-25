@@ -2,3 +2,8 @@ beautifulsoup4==4.15.0
 pandas==3.0.6
 tzlocal==5.4.4
 git+https://github.com/rotarurazvan07/scrape-kit.git@v0.3.0
+
+# orjson 3.13.0 (pulled in by scrape-kit -> scrapling): PYSEC-2026-4403/4404/4405/4406
+# have no fix version available. Pin current version and accept the risk until an
+# upstream fix is released.
+orjson==3.13.0
