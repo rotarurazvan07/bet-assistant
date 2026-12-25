@@ -158,7 +158,9 @@ class ExtraTipsFinder(BaseMatchFinder):
                 return
 
             predictions = self._extract_correct_score(soup)
-            match_datetime = datetime(match_date.year, match_date.month, match_date.day).replace(hour=0, minute=0, second=0, microsecond=0)
+            match_datetime = datetime(match_date.year, match_date.month, match_date.day).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
 
             self.add_match(
                 Match(
@@ -183,11 +185,7 @@ class ExtraTipsFinder(BaseMatchFinder):
     def _extract_teams(self, soup, url):
         """Team names from the h1 (preferred) or the two team <img> alts."""
         h1 = soup.find("h1")
-        title = (
-            h1.get_text(" ", strip=True)
-            if h1
-            else (soup.title.string if soup.title else "")
-        )
+        title = h1.get_text(" ", strip=True) if h1 else (soup.title.string if soup.title else "")
         head = title.split(":", 1)[0]
         if " vs " in head:
             home, away = head.split(" vs ", 1)
@@ -207,9 +205,7 @@ class ExtraTipsFinder(BaseMatchFinder):
         if not match:
             return None
         try:
-            return datetime(
-                int(match.group(1)), int(match.group(2)), int(match.group(3))
-            ).date()
+            return datetime(int(match.group(1)), int(match.group(2)), int(match.group(3))).date()
         except ValueError:
             return None
 

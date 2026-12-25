@@ -26,7 +26,7 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-def _league_html(today_ymd, plus10_ymd, plus_far_ymd):
+def _league_html(today_ymd, plus10_ymd, plus_far_ymd) -> str:
     return f"""<html><body>
 <section id="league-fixtures">
   <p>Today</p>
@@ -45,7 +45,7 @@ class TestExtraTipsFinder:
     def test_get_matches_urls_collects_match_links(self, monkeypatch) -> None:
         league_html = load_fixture("extratips", "league.html")
         # serve the same fixture for every league URL
-        responses = {url: league_html for url in TOP_LEAGUES}
+        responses = dict.fromkeys(TOP_LEAGUES, league_html)
         patch_fetch(monkeypatch, vb, responses)
         finder, _ = _finder(num_days_ahead=3650)
         urls = finder.get_matches_urls()
@@ -64,7 +64,7 @@ class TestExtraTipsFinder:
         )
         far = f"{today.year + 5:04d}-01-01"
         html = _league_html(today_ymd, plus10, far)
-        responses = {url: html for url in TOP_LEAGUES}
+        responses = dict.fromkeys(TOP_LEAGUES, html)
         patch_fetch(monkeypatch, vb, responses)
         finder, _ = _finder(num_days_ahead=1)
         urls = finder.get_matches_urls()
@@ -74,9 +74,7 @@ class TestExtraTipsFinder:
 
     def test_get_matches_urls_skips_failed_league(self, monkeypatch) -> None:
         def flaky_fetch(url, **kwargs):
-            if url.endswith(
-                "champions-league-europe-standings-fixtures-results-top-scorers"
-            ):
+            if url.endswith("champions-league-europe-standings-fixtures-results-top-scorers"):
                 raise RuntimeError("boom")
             return load_fixture("extratips", "league.html")
 
@@ -91,14 +89,12 @@ class TestExtraTipsFinder:
 
         calls = []
 
-        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs):
+        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
             calls.append((list(urls), mode, max_concurrency))
 
         monkeypatch.setattr(vb, "scrape", fake_scrape)
         finder, _ = _finder(max_concurrency=3)
-        finder.get_matches(
-            ["https://extratips.com/x-odds-betting-tips-h2h-results-live-center?id=1"]
-        )
+        finder.get_matches(["https://extratips.com/x-odds-betting-tips-h2h-results-live-center?id=1"])
         assert calls
         assert calls[0][1] == ScrapeMode.FAST
         assert calls[0][2] == 3
@@ -111,12 +107,8 @@ class TestExtraTipsFinder:
         m = collector.first
         assert m.home_team == "Petrojet"
         assert m.away_team == "Modern Sport FC"
-        assert (
-            m.datetime.year == 2026 and m.datetime.month == 12 and m.datetime.day == 24
-        )
-        assert (
-            m.datetime.hour == 0 and m.datetime.minute == 0 and m.datetime.second == 0
-        )
+        assert m.datetime.year == 2026 and m.datetime.month == 12 and m.datetime.day == 24
+        assert m.datetime.hour == 0 and m.datetime.minute == 0 and m.datetime.second == 0
         assert m.datetime.microsecond == 0
         assert m.predictions[0].source == EXTRATIPS_NAME
         assert m.predictions[0].home == 1.0
@@ -126,7 +118,5 @@ class TestExtraTipsFinder:
 
     def test_broken_page_no_match(self) -> None:
         finder, collector = _finder()
-        finder._parse_page(
-            "https://extratips.com/x?id=1", load_fixture("extratips", "broken.html")
-        )
+        finder._parse_page("https://extratips.com/x?id=1", load_fixture("extratips", "broken.html"))
         assert len(collector) == 0
