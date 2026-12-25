@@ -1,4 +1,4 @@
-"""Match finder for windrawwin.com league pages."""
+"""Match finder for windrawwin.com league pages (fast plain-HTTP fetch)."""
 
 from bet_crawler.crawler_logging import exception_event, get_logger
 
@@ -8,12 +8,12 @@ import re
 from datetime import datetime
 
 from bs4 import BeautifulSoup
-from scrape_kit import browser, fetch
+from scrape_kit import ScrapeMode, fetch, scrape
 
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+from .BaseMatchFinder import BaseMatchFinder
 
 WINDRAWWIN_NAME = "windrawwin"
 WINDRAWWIN_URL = "https://www.windrawwin.com/predictions/"
@@ -53,7 +53,7 @@ TOP_LEAGUES = {
 
 
 class WinDrawWinFinder_per_league(BaseMatchFinder):
-    """Scrapes windrawwin league prediction listings."""
+    """Scrapes windrawwin league prediction listings via fast plain-HTTP fetch."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -63,46 +63,30 @@ class WinDrawWinFinder_per_league(BaseMatchFinder):
         """Return windrawwin league listing URLs."""
         if self.top_leagues_only:
             return list(TOP_LEAGUES.keys())
-        else:
-            page = fetch(WINDRAWWIN_URL, stealthy_headers=True)
-            soup = BeautifulSoup(page, "html.parser")
+        page = fetch(WINDRAWWIN_URL, stealthy_headers=True)
+        soup = BeautifulSoup(page, "html.parser")
 
-            all_trs = soup.find("div", class_="widetable").find_all("tr")
-            start = next(i for i, r in enumerate(all_trs) if "Cup and International Leagues" in r.text) + 1
-            league_urls = []
-            for tr in all_trs[start:]:
-                anchors = tr.find_all("a")
-                if anchors:
-                    league_urls.append(anchors[-1]["href"])
+        all_trs = soup.find("div", class_="widetable").find_all("tr")
+        start = next(i for i, r in enumerate(all_trs) if "Cup and International Leagues" in r.text) + 1
+        league_urls = []
+        for tr in all_trs[start:]:
+            anchors = tr.find_all("a")
+            if anchors:
+                league_urls.append(anchors[-1]["href"])
 
-            logger.info(f"Found {len(league_urls)} leagues to scrape")
-            return league_urls
+        logger.info(f"Found {len(league_urls)} leagues to scrape")
+        return league_urls
 
     def get_matches(self, urls) -> None:
         """Scrape all windrawwin league URLs and emit matches via callback."""
-        with browser(
-            solve_cloudflare=True,
-            interactive=True,
-            disable_resources=False,
-            headless=False,
-        ) as session:
-            for url in urls:
-                try:
-                    html = (
-                        session.session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS).html_content
-                        or ""
-                    )
-                except Exception as e:
-                    exception_event(
-                        logger,
-                        event="source.fetch.retry",
-                        reason_code="fetch_retry_failed",
-                        message=f"Skipping windrawwin page {url}: still blocked after browser fetch: {e}",
-                        source_key=WINDRAWWIN_NAME,
-                        url=url,
-                    )
-                    continue
-                self._parse_page_with_log_context(url, html)
+        if not urls:
+            return
+        scrape(
+            urls,
+            self._parse_page_with_log_context,
+            mode=ScrapeMode.FAST,
+            max_concurrency=self.max_concurrency,
+        )
 
     def _parse_page(self, url, html) -> None:
         """Parse one windrawwin league page and emit matches via callback."""

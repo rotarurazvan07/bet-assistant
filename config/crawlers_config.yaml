@@ -41,7 +41,7 @@ CRAWLER_KEYS:
     class: "WinDrawWinFinder_per_league"
     contributes_odds: false
     top_leagues_only: true
-    max_concurrency: 1
+    max_concurrency: 5
   forebet:
     class: "ForebetFinder"
     contributes_odds: false
@@ -102,6 +102,21 @@ CRAWLER_KEYS:
     contributes_odds: false
     top_leagues_only: true
     max_concurrency: 1
+  soccervital:
+    class: "SoccervitalFinder"
+    contributes_odds: false
+    top_leagues_only: true
+    max_concurrency: 1
+  footballsuper:
+    class: "FootballSuperTipsFinder"
+    contributes_odds: false
+    top_leagues_only: true
+    max_concurrency: 1
+  extratips:
+    class: "ExtraTipsFinder"
+    contributes_odds: false
+    top_leagues_only: true
+    max_concurrency: 3
 
 RUNNER_SETS:
   actions:
@@ -111,6 +126,9 @@ RUNNER_SETS:
     - legitpredict
     - betclan
     - footballpredictions
+    - soccervital
+    - footballsuper
+    - extratips
     # - onemillionpredictions
   local:
     - whoscored
