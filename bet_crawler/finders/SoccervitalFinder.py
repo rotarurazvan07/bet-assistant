@@ -1,11 +1,11 @@
 """Match finder for soccervital.com predictions."""
 
-from datetime import datetime, timedelta
 import re
+from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
 
-from bet_crawler.crawler_logging import exception_event, get_logger, log_event
+from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
 
@@ -144,8 +144,18 @@ class SoccervitalFinder(BaseMatchFinder):
                         day = int(day_str)
                         # Month abbreviation to number
                         mon_map = {
-                            "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
-                            "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+                            "Jan": 1,
+                            "Feb": 2,
+                            "Mar": 3,
+                            "Apr": 4,
+                            "May": 5,
+                            "Jun": 6,
+                            "Jul": 7,
+                            "Aug": 8,
+                            "Sep": 9,
+                            "Oct": 10,
+                            "Nov": 11,
+                            "Dec": 12,
                         }
                         month = mon_map.get(mon_str[:3].title())
                         if not month:

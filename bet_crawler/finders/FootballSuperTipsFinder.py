@@ -1,15 +1,15 @@
 """Match finder for footballsuper.tips correct score predictions."""
 
-from datetime import datetime, timedelta
 import re
+from datetime import datetime
 
 from bs4 import BeautifulSoup
 
-from bet_crawler.crawler_logging import exception_event, get_logger, log_event
+from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
 
-from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit import ScrapeMode, scrape
 
 from bet_framework.core.Match import *
 
@@ -64,12 +64,11 @@ class FootballSuperTipsFinder(BaseMatchFinder):
 
             for group in league_groups:
                 # Extract league name from <div class="panel-heading col-space"> > <strong class="cb-bold">
-                league_name = None
                 panel_heading = group.find("div", class_="panel-heading")
                 if panel_heading:
                     league_strong = panel_heading.find("strong", class_="cb-bold")
                     if league_strong:
-                        league_name = league_strong.get_text(strip=True)
+                        league_strong.get_text(strip=True)
 
                 # Find all matches in this league: <div class="poolList"> > <a class="gamelink">
                 pool_lists = group.find_all("div", class_="poolList")
