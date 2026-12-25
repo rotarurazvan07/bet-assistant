@@ -41,7 +41,7 @@ CRAWLER_KEYS:
     class: "WinDrawWinFinder_per_league"
     contributes_odds: false
     top_leagues_only: true
-    max_concurrency: 1
+    max_concurrency: 5
   forebet:
     class: "ForebetFinder"
     contributes_odds: false
