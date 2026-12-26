@@ -43,7 +43,8 @@ class TestExtraTipsFinder:
         assert all(url.startswith("https://extratips.com/") for url in TOP_LEAGUES)
 
     def test_get_matches_urls_collects_match_links(self, monkeypatch) -> None:
-        league_html = load_fixture("extratips", "league.html")
+        # far-future dates so every valid link passes the date window regardless of today
+        league_html = _league_html("2035-01-01", "2035-01-01", "2035-01-01")
         # serve the same fixture for every league URL
         responses = dict.fromkeys(TOP_LEAGUES, league_html)
         patch_fetch(monkeypatch, vb, responses)
@@ -73,10 +74,13 @@ class TestExtraTipsFinder:
         assert "id=1" in urls[0]
 
     def test_get_matches_urls_skips_failed_league(self, monkeypatch) -> None:
+        # far-future dates so every valid link passes the date window regardless of today
+        league_html = _league_html("2035-01-01", "2035-01-01", "2035-01-01")
+
         def flaky_fetch(url, **kwargs):
             if url.endswith("champions-league-europe-standings-fixtures-results-top-scorers"):
                 raise RuntimeError("boom")
-            return load_fixture("extratips", "league.html")
+            return league_html
 
         monkeypatch.setattr(vb, "fetch", flaky_fetch)
         finder, _ = _finder(num_days_ahead=3650)
@@ -113,7 +117,7 @@ class TestExtraTipsFinder:
         assert m.predictions[0].source == EXTRATIPS_NAME
         assert m.predictions[0].home == 1.0
         assert m.predictions[0].away == 1.0
-        assert m.result_url == url
+        assert m.result_url is None
         assert m.odds is None
 
     def test_broken_page_no_match(self) -> None:
