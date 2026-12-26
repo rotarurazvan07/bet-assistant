@@ -169,7 +169,7 @@ class ExtraTipsFinder(BaseMatchFinder):
                     match_datetime,
                     predictions,
                     None,
-                    result_url=url,
+                    result_url=None,
                 )
             )
         except Exception as exc:

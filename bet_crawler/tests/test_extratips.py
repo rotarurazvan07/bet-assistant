@@ -113,7 +113,7 @@ class TestExtraTipsFinder:
         assert m.predictions[0].source == EXTRATIPS_NAME
         assert m.predictions[0].home == 1.0
         assert m.predictions[0].away == 1.0
-        assert m.result_url == url
+        assert m.result_url is None
         assert m.odds is None
 
     def test_broken_page_no_match(self) -> None:
