@@ -1,16 +1,17 @@
-"""Match finder for whoscored.com (UTC timestamps, browser pages)."""
+"""Match finder for whoscored.com (UTC timestamps, browser pages, scrape-kit v0.4.0)."""
+
+import json
+import re
+from datetime import datetime, timezone
+
+from scrape_kit import browser, ScrapeMode, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
 
-import re
-from datetime import datetime, timezone
-
-from bs4 import BeautifulSoup
-from scrape_kit import ScrapeMode, browser, scrape
-
-from bet_framework.core.Match import *
+from bet_framework.core.Match import Match, Score
 
 from .BaseMatchFinder import BaseMatchFinder
 
@@ -19,22 +20,23 @@ WHOSCORED_NAME = "whoscored"
 
 
 class WhoScoredFinder(BaseMatchFinder):
-    """Scrapes whoscored fixture pages via browser sessions."""
+    """Scrapes whoscored fixture pages via browser sessions using scrape_kit v0.4.0."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for whoscored (see BaseMatchFinder)."""
         super().__init__(add_match_callback, **runtime_settings)
 
-    # TIMEZONE = "UTC"  # WhoScored provides UTC timestamps
-
     def get_matches_urls(self):
         """Get match URLs via browser (needs JS rendering)."""
         with browser(solve_cloudflare=True) as session:
             page = session.fetch(WHOSCORED_URL + "previews")
-            soup = BeautifulSoup(page, "html.parser")
+            sel = parse(page, url=WHOSCORED_URL + "previews")
 
-        table = soup.find("table", class_="grid")
-        urls = [WHOSCORED_URL + a["href"] for a in table.find_all("a") if "matches" in a["href"]]
+        table = sel.css("table.grid").first()
+        if table is None:
+            logger.info("No grid table found on WhoScored previews page")
+            return []
+        urls = [WHOSCORED_URL + a.attrib["href"] for a in table.css("a[href]") if "matches" in a.attrib.get("href", "")]
         logger.info(f"{len(urls)} matches to scrape")
         return urls
 
@@ -48,13 +50,20 @@ class WhoScoredFinder(BaseMatchFinder):
         )
 
     def _parse_page(self, url, html) -> None:
-        # 1. Look for the embedded JSON config that WhoScored now uses
         """Parse one whoscored page (UTC datetimes) and emit matches."""
-        import json
-
         try:
-            match_json = re.search(r"matchHeaderJson: JSON\.parse\(\'(.*?)\'\),", html)
-            if not match_json:
+            sel = parse(html, url=url)
+
+            # Look for the embedded JSON config that WhoScored now uses
+            match_json_str = None
+            for script in sel.css('script[type="application/json"], script[type="application/javascript"]'):
+                raw = script.text
+                if raw and "matchHeaderJson" in raw:
+                    m = re.search(r"matchHeaderJson: JSON\.parse\('(.*?)'\),", raw)
+                    if m:
+                        match_json_str = m.group(1)
+                        break
+            if not match_json_str:
                 log_event(
                     logger,
                     event="match.skipped",
@@ -67,48 +76,76 @@ class WhoScoredFinder(BaseMatchFinder):
                 )
                 return
 
-            data = json.loads(match_json.group(1))
+            # The captured string is JSON-encoded (double-quoted), so json.loads works directly.
+            # Unescape any remaining escape sequences from the HTML context.
+            raw = match_json_str.replace("\\'", "'")
+            data = json.loads(raw)
             home_team = data.get("HomeTeamName")
             away_team = data.get("AwayTeamName")
 
             # StartTimeUtc format: /Date(1772290800000)/
-            ts_str = data.get("StartTimeUtc", "").strip("/Date()")
+            ts_str = str(data.get("StartTimeUtc", "")).strip("/Date()")
             ts = int(ts_str) / 1000
             match_datetime = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
 
-            # 2. Extract score predictions from DOM
-            soup = BeautifulSoup(html, "html.parser")
-            score_container = soup.find("div", id="preview-prediction")
-            score = score_container.find_all("span", class_="predicted-score")
-
-            # Try to create the match object, but handle exceptions for individual matches
-            try:
-                scores = [
-                    Score(
-                        WHOSCORED_NAME,
-                        score[0].get_text(strip=True),
-                        score[1].get_text(strip=True),
-                    )
-                ]
-                self.add_match(
-                    Match(
-                        home_team,
-                        away_team,
-                        match_datetime.replace(hour=0, minute=0, second=0, microsecond=0),
-                        scores,
-                        None,
-                    )
-                )
-            except Exception as e:
-                exception_event(
+            # Extract score predictions from DOM
+            score_container = sel.css("div#preview-prediction").first()
+            if score_container is None:
+                log_event(
                     logger,
-                    event="match.parse.failed",
-                    reason_code="match_object_creation_failed",
-                    message=f"Skipping malformed WhoScored match at {url}: {e}",
+                    event="match.skipped",
+                    outcome="error",
+                    reason_code="score_container_missing",
+                    level=40,
+                    message=f"Skipping WhoScored page without prediction container: {url}",
                     source_key="whoscored",
                     url=url,
                 )
                 return
+            score_spans = score_container.css("span.predicted-score")
+            if len(score_spans) < 2:
+                log_event(
+                    logger,
+                    event="match.skipped",
+                    outcome="warning",
+                    reason_code="predicted_scores_incomplete",
+                    level=30,
+                    message=f"Skipping WhoScored match with incomplete scores: {url}",
+                    source_key="whoscored",
+                    url=url,
+                )
+                return
+
+            try:
+                scores = [
+                    Score(
+                        WHOSCORED_NAME,
+                        score_spans[0].text.strip(),
+                        score_spans[1].text.strip(),
+                    )
+                ]
+            except Exception as e:
+                log_event(
+                    logger,
+                    event="match.skipped",
+                    outcome="error",
+                    reason_code="score_conversion_failed",
+                    level=40,
+                    message=f"Skipping WhoScored match with invalid score values at {url}: {e}",
+                    source_key="whoscored",
+                    url=url,
+                )
+                return
+
+            self.add_match(
+                Match(
+                    home_team,
+                    away_team,
+                    match_datetime,
+                    scores,
+                    None,
+                )
+            )
 
         except Exception as e:
             exception_event(

@@ -1,18 +1,17 @@
-"""Match finder for forebet.com predictions."""
+"""Match finder for forebet.com predictions (scrape-kit v0.4.0)."""
 
 import logging
+from datetime import datetime
+
+from scrape_kit import browser
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
 
-from datetime import datetime
-
-from bs4 import BeautifulSoup
-from scrape_kit import browser
-
 from bet_framework.core.leagues import *
-from bet_framework.core.Match import *
+from bet_framework.core.Match import Match, Odds, Score
 
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
@@ -249,10 +248,7 @@ class ForebetFinder(BaseMatchFinder):
         ) as session:
             for url in urls:
                 try:
-                    html = (
-                        session.session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS).html_content
-                        or ""
-                    )
+                    html = session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
                 except Exception as e:
                     log_event(
                         logger,
@@ -272,9 +268,10 @@ class ForebetFinder(BaseMatchFinder):
     def _parse_page(self, url, html) -> None:
         """Parse one forebet league page and emit matches via callback."""
         league = TOP_LEAGUES.get(url)
-        soup = BeautifulSoup(html, "html.parser")
-        body_main = soup.find("div", id="body-main")
-        if body_main is None:
+        sel = parse(html, url=url)
+
+        body_main_els = sel.css("div#body-main")
+        if not body_main_els:
             log_event(
                 logger,
                 event="source.page.skipped",
@@ -287,30 +284,44 @@ class ForebetFinder(BaseMatchFinder):
             )
             return
 
-        all_anchors = body_main.find_all(class_="rcnt")
+        body_main = body_main_els.first()
+        all_anchors = body_main.css("div.rcnt")
+        if not all_anchors:
+            logger.info(f"Found 0 matches to scan")
+            return
         logger.info(f"Found {len(all_anchors)} matches to scan")
 
         for anchor in all_anchors:
             try:
-                home_team = anchor.find("div", class_="tnms").find("span", class_="homeTeam").get_text()
-                away_team = anchor.find("div", class_="tnms").find("span", class_="awayTeam").get_text()
+                tnms = anchor.css("div.tnms").first()
+                if tnms is None:
+                    continue
+                home_team = tnms.css("span.homeTeam").first().text.strip()
+                away_team = tnms.css("span.awayTeam").first().text.strip()
 
-                if anchor.find("div", class_="scoreLnk").get_text().strip() != "":
+                score_lnk = anchor.css("div.scoreLnk").first()
+                if score_lnk is not None and score_lnk.text.strip() != "":
                     logger.info(f"SKIPPED [{home_team} vs {away_team}]: Match ongoing")
                     continue
 
-                match_date_str = anchor.find("span", class_="date_bah").get_text().strip()
+                date_el = anchor.css("span.date_bah").first()
+                if date_el is None:
+                    continue
+                match_date_str = date_el.text.strip()
                 match_date = datetime.strptime(match_date_str, "%d/%m/%Y %H:%M")
 
-                home = float(anchor.find("div", class_="ex_sc").get_text().split("-")[0])
-                away = float(anchor.find("div", class_="ex_sc").get_text().split("-")[1])
+                ex_sc = anchor.css("div.ex_sc").first()
+                score_text = ex_sc.text.strip()
+                home = float(score_text.split("-")[0])
+                away = float(score_text.split("-")[1])
                 predictions = [Score(FOREBET_NAME, home, away)]
 
-                odds_tags = [o.get_text() for o in anchor.find("div", class_="haodd").find_all("span")]
+                haodd = anchor.css("div.haodd").first()
+                odds_tags = [o.text for o in haodd.css("span")] if haodd else []
                 odds = Odds(
-                    home=float(odds_tags[0]) if odds_tags[0] not in ("", " - ") else None,
-                    draw=float(odds_tags[1]) if odds_tags[1] not in ("", " - ") else None,
-                    away=float(odds_tags[2]) if odds_tags[2] not in ("", " - ") else None,
+                    home=float(odds_tags[0]) if len(odds_tags) > 0 and odds_tags[0] not in ("", " - ") else None,
+                    draw=float(odds_tags[1]) if len(odds_tags) > 1 and odds_tags[1] not in ("", " - ") else None,
+                    away=float(odds_tags[2]) if len(odds_tags) > 2 and odds_tags[2] not in ("", " - ") else None,
                 )
 
                 self.add_match(

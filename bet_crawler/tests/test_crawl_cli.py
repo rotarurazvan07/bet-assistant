@@ -204,7 +204,22 @@ class TestStatusRetriesP1:
             524: 3,
         }
         assert fetcher._configured_status_retries == configured
-        assert fetcher.status_retries == {403: None, **configured}
+        # v0.4.0 merges configured status_retries over built-in defaults
+        # (401, 403, 407, 429, 444, 500, 502, 503, 504), so the merged map
+        # includes all defaults plus configured entries.
+        expected = {
+            401: None,
+            403: None,
+            407: None,
+            429: None,
+            444: None,
+            500: None,
+            502: None,
+            503: None,
+            504: None,
+        }
+        expected.update(configured)
+        assert fetcher.status_retries == expected
         body = SettingsManager(os.path.join(root, "config")).get("scraper_config")
         assert body is not None
         assert body["status_retries"] == configured

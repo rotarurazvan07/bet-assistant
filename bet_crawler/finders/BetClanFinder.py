@@ -1,13 +1,13 @@
-"""Match finder for betclan.com daily tips."""
+"""Match finder for betclan.com daily tips (scrape-kit v0.4.0)."""
+
+from datetime import datetime
+
+from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
-
-from datetime import datetime
-
-from bs4 import BeautifulSoup
-from scrape_kit import ScrapeMode, fetch, scrape
 
 from bet_framework.core.Match import *
 
@@ -25,7 +25,7 @@ URLS = [
 
 
 class BetClanFinder(BaseMatchFinder):
-    """Finder for BetClan football predictions."""
+    """Finder for BetClan football predictions using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for betclan (see BaseMatchFinder)."""
@@ -36,10 +36,15 @@ class BetClanFinder(BaseMatchFinder):
         matches_urls = []
         for url in URLS:
             page = fetch(url, stealthy_headers=False)
-            soup = BeautifulSoup(page, "html.parser")
+            sel = parse(page, url=url)
 
-            matches_anchors = soup.find_all("div", class_="bclisttip")
-            matches_urls.extend(anchor.find("a").get("href") for anchor in matches_anchors)
+            matches_anchors = sel.css("div.bclisttip")
+            for anchor in matches_anchors:
+                a = anchor.css("a").first()
+                if a is not None:
+                    href = a.attrib.get("href")
+                    if href:
+                        matches_urls.append(href)
 
         logger.info(f"Found {len(matches_urls)} matches to scrape")
         return matches_urls
@@ -51,18 +56,35 @@ class BetClanFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing team name containers."""
+        sel = parse(html, url=url)
+        if not sel.css("div.teamtophome") or not sel.css("div.teamtopaway"):
+            return "missing-team-containers"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse a single match page and add match via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            home_team = soup.find("div", class_="teamtophome").get_text().strip()
-            away_team = soup.find("div", class_="teamtopaway").get_text().strip()
-            date_str = soup.find("span", class_="dategamedetailsis").get_text().strip().replace("Date ", "").split(" ")[0]
+            home_team = sel.css("div.teamtophome").first().text.strip()
+            away_team = sel.css("div.teamtopaway").first().text.strip()
+
+            date_span = sel.css("span.dategamedetailsis").first()
+            date_str = date_span.text.strip().replace("Date ", "").split(" ")[0]
             current_date = datetime.strptime(date_str, "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
-            score_str = soup.find("div", class_="predione").find("div", class_="parttwo").find_all("h5")[-1].get_text().strip()
+
+            predione = sel.css("div.predione").first()
+            if predione is None:
+                return
+            parttwo = predione.css("div.parttwo").first()
+            h5s = parttwo.css("h5")
+            score_str = h5s[-1].text.strip()
             predictions = [
                 Score(
                     BETCLAN_NAME,

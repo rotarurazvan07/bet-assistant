@@ -1,4 +1,4 @@
-"""Match finder for betexplorer.com odds pages."""
+"""Match finder for betexplorer.com odds pages (scrape-kit v0.4.0)."""
 
 import json
 import math
@@ -10,10 +10,9 @@ from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
 
-from bs4 import BeautifulSoup
-from scrape_kit import fetch
+from scrape_kit import fetch, fetch_raw
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 from bet_framework.core.live_data import LiveMatchData
@@ -297,7 +296,6 @@ ALL_LINKS = [
     "https://www.betexplorer.com/football/zambia/super-league/",
 ]
 
-
 _LIVE_MARKET_TABLES = {
     MarketType.RESULT: ("live_odds_1x2", {MarketKey.HOME: "1", MarketKey.DRAW: "x", MarketKey.AWAY: "2"}),
     MarketType.BTTS: ("live_odds_btts", {MarketKey.BTTS_YES: "yes", MarketKey.BTTS_NO: "no"}),
@@ -344,9 +342,9 @@ def _parse_live_event_odds(
 
 
 def _finished_score_from_page(html: str, event_id: str) -> str | None:
-    soup = BeautifulSoup(html, "html.parser")
-    for script in soup.find_all("script", type="application/ld+json"):
-        raw_json = script.string or script.get_text(strip=True)
+    sel = parse(html, url="https://www.betexplorer.com/")
+    for script in sel.css('script[type="application/ld+json"]'):
+        raw_json = script.text or ""
         if not raw_json:
             continue
         try:
@@ -375,8 +373,8 @@ def _finished_score_from_page(html: str, event_id: str) -> str | None:
             if page_event_id != event_id or event_status != "EventEnded":
                 continue
 
-            score_node = soup.select_one("#js-score, .list-details__item__score")
-            score = score_node.get_text(strip=True) if score_node else ""
+            score_node = sel.css("#js-score, .list-details__item__score").first()
+            score = score_node.text.strip() if score_node else ""
             return score if re.fullmatch(r"\d{1,2}:\d{1,2}", score) else None
     return None
 
@@ -384,12 +382,12 @@ def _finished_score_from_page(html: str, event_id: str) -> str | None:
 def _fetch_finished_match_data(url: str, event_id: str, timeout: float) -> LiveMatchData | None:
     parsed_url = urlparse(url)
     hostname = (parsed_url.hostname or "").lower()
-    request = Request(
+    response = fetch_raw(
         f"https://{hostname}{parsed_url.path}",
         headers={"Accept": "text/html", "Referer": url, "User-Agent": "Mozilla/5.0"},
+        timeout=timeout,
     )
-    with urlopen(request, timeout=timeout) as response:  # nosec B310
-        html = response.read().decode("utf-8", errors="replace")
+    html = response.body.decode("utf-8", errors="replace")
     score = _finished_score_from_page(html, event_id)
     return LiveMatchData(score=score, minute=None, live_odds={}) if score else None
 
@@ -419,17 +417,16 @@ def fetch_live_match_data(
         raise ValueError("timeout must be a positive finite number of seconds")
 
     endpoint = f"https://{hostname}/gres/ajax/live-results.php?GETeventId={event_id}"
-    request = Request(
+    response = fetch_raw(
         endpoint,
         headers={
             "Accept": "application/json",
             "Referer": url,
             "User-Agent": "Mozilla/5.0",
         },
+        timeout=timeout,
     )
-    # The input hostname was restricted to BetExplorer before building this HTTPS URL.
-    with urlopen(request, timeout=timeout) as response:  # nosec B310
-        payload = json.loads(response.read().decode("utf-8"))
+    payload = json.loads(response.body.decode("utf-8"))
 
     events = payload.get("events") if isinstance(payload, Mapping) else None
     event = events.get(event_id) if isinstance(events, Mapping) else None
@@ -493,18 +490,18 @@ class BetExplorerFinder(BaseMatchFinder):
         for url in TOP_LEAGUES if self.top_leagues_only else ALL_LINKS:
             try:
                 html = fetch(url)
-                soup = BeautifulSoup(html, "html.parser")
+                sel = parse(html, url=url)
 
                 today = datetime.now(timezone.utc).date()
                 max_date = today + timedelta(days=self.num_days_ahead)
 
                 links = []
-                for script in soup.find_all("script", type="application/ld+json"):
-                    if not script.string:
+                for script in sel.css('script[type="application/ld+json"]'):
+                    raw_json = script.text
+                    if not raw_json:
                         continue
                     try:
-                        data = json.loads(script.string)
-                        # Normalize data to a list of candidates (handle list, @graph, or single object)
+                        data = json.loads(raw_json)
                         candidates = []
                         if isinstance(data, list):
                             candidates = data
@@ -545,7 +542,6 @@ class BetExplorerFinder(BaseMatchFinder):
                                 )
                                 continue
 
-                            # eventStatus: assume Scheduled if missing, otherwise check for 'Scheduled'
                             status = str(event.get("eventStatus", "Scheduled"))
                             if "Scheduled" not in status:
                                 log_event(
@@ -622,19 +618,19 @@ class BetExplorerFinder(BaseMatchFinder):
 
     _DECIMAL = re.compile(r"^\d+(\.\d+)?$")
 
-    def _extract_match_metadata(self, soup) -> tuple[str, str, datetime, str]:
+    def _extract_match_metadata(self, sel) -> tuple[str, str, datetime, str]:
         """Read teams, event ID, and scheduled date from the static match page."""
-        teams = [node.get_text(strip=True) for node in soup.select(".list-details__item__title")]
+        teams = [node.text.strip() for node in sel.css(".list-details__item__title")]
         if len(teams) < 2 or not teams[0] or not teams[1]:
             raise ValueError("match page is missing home or away team")
 
-        event_node = soup.select_one("#eventID[data-event-id]")
-        event_id = event_node.get("data-event-id") if event_node else None
+        event_node = sel.css("#eventID[data-event-id]").first()
+        event_id = event_node.attrib.get("data-event-id") if event_node else None
         if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9]+", event_id):
             raise ValueError("match page is missing a valid event ID")
 
-        for script in soup.find_all("script", type="application/ld+json"):
-            raw_json = script.string or script.get_text(strip=True)
+        for script in sel.css('script[type="application/ld+json"]'):
+            raw_json = script.text
             if not raw_json:
                 continue
             try:
@@ -679,29 +675,28 @@ class BetExplorerFinder(BaseMatchFinder):
     def _fetch_market_fragment(self, event_id: str, match_url: str, market: str):
         """Fetch and decode a raw BetExplorer odds fragment for one market."""
         endpoint = f"https://www.betexplorer.com/match-odds/{event_id}/0/{market}/bestOdds/?lang=en"
-        request = Request(
+        response = fetch_raw(
             endpoint,
             headers={
                 "Accept": "application/json",
                 "Referer": match_url,
                 "User-Agent": "Mozilla/5.0",
             },
+            timeout=_ODDS_REQUEST_TIMEOUT_SECONDS,
         )
-        # This fixed HTTPS endpoint uses an event ID validated from the match page.
-        with urlopen(request, timeout=_ODDS_REQUEST_TIMEOUT_SECONDS) as response:  # nosec B310
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = json.loads(response.body.decode("utf-8"))
         if not isinstance(payload, Mapping):
             raise ValueError("market response is not a JSON object")
         fragment = payload.get("odds")
         if not isinstance(fragment, str) or not fragment.strip():
             raise ValueError("market response has no odds HTML fragment")
-        return BeautifulSoup(fragment, "html.parser")
+        return parse(fragment)
 
-    def _average_decimals(self, soup) -> list[float]:
-        """Read market prices from raw API data attributes, with rendered-text fallback."""
+    def _average_decimals(self, sel) -> list[float]:
+        """Read market prices from data attributes, with rendered-text fallback."""
         odds = []
-        for element in soup.find_all("div", class_="oddsComparisonAll__average_text"):
-            value = element.get("data-odd") or element.get_text(strip=True)
+        for element in sel.css("div.oddsComparisonAll__average_text"):
+            value = element.attrib.get("data-odd") or element.text.strip()
             if not isinstance(value, str) or not self._DECIMAL.fullmatch(value):
                 continue
             odd = float(value)
@@ -709,13 +704,8 @@ class BetExplorerFinder(BaseMatchFinder):
                 odds.append(odd)
         return odds
 
-    def _average_ou_handicaps(self, soup):
-        """Average Over/Under odds across all bookmaker rows per half-line.
-
-        Returns tuple of 10 values (over_05, under_05, ..., over_45, under_45).
-        Averages `data-odd` cells per half-line across all bookmakers.
-        Skips non-numeric cells. Single row returns unchanged. Zero numeric rows -> None.
-        """
+    def _average_ou_handicaps(self, sel):
+        """Average Over/Under odds across all bookmaker rows per half-line."""
         out = [None] * 10
         keys = ("0.50", "1.50", "2.50", "3.50", "4.50")
         buckets = {
@@ -726,25 +716,22 @@ class BetExplorerFinder(BaseMatchFinder):
             "4.50": (8, 9),
         }
 
-        # Collect all bookmaker data-odd values per half-line
         handicap_data: dict[str, list[tuple[float | None, float | None]]] = {k: [] for k in keys}
         for key in keys:
-            row = soup.select_one(f'[data-all-handicap="{key}"]')
-            if not row:
+            row = sel.css(f'[data-all-handicap="{key}"]').first()
+            if row is None:
                 continue
             odd_vals = [
-                elem.get("data-odd")
-                for elem in row.find_all("div", class_="oddsComparisonAll__average_text", attrs={"data-odd": True})
-                if elem.get("data-odd") and self._DECIMAL.match(elem.get("data-odd"))
+                elem.attrib.get("data-odd")
+                for elem in row.css("div.oddsComparisonAll__average_text[data-odd]")
+                if elem.attrib.get("data-odd") and self._DECIMAL.match(elem.attrib.get("data-odd"))
             ]
-            # Group into (over, under) pairs
             for i in range(0, len(odd_vals), 2):
                 if i + 1 < len(odd_vals):
                     handicap_data[key].append((float(odd_vals[i]), float(odd_vals[i + 1])))
                 else:
                     logger.warning("Dropped unpaired Over odd for handicap %s: %s", key, odd_vals[i])
 
-        # Average per half-line
         for key, (oi, ui) in buckets.items():
             pairs = handicap_data[key]
             if not pairs:
@@ -765,8 +752,8 @@ class BetExplorerFinder(BaseMatchFinder):
 
         for url in urls:
             try:
-                soup = BeautifulSoup(fetch(url), "html.parser")
-                home_team, away_team, match_date, event_id = self._extract_match_metadata(soup)
+                sel = parse(fetch(url), url=url)
+                home_team, away_team, match_date, event_id = self._extract_match_metadata(sel)
             except Exception as exc:
                 exception_event(
                     logger,
@@ -781,7 +768,8 @@ class BetExplorerFinder(BaseMatchFinder):
             odds_by_market = {}
             with ThreadPoolExecutor(max_workers=len(_ODDS_MARKETS), thread_name_prefix="betexp-odds") as executor:
                 futures = {
-                    market: executor.submit(self._fetch_market_fragment, event_id, url, market) for market in _ODDS_MARKETS
+                    market: executor.submit(self._fetch_market_fragment, event_id, url, market)
+                    for market in _ODDS_MARKETS
                 }
                 for market, future in futures.items():
                     try:

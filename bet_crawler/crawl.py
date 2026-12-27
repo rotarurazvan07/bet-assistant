@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scrape_kit import SettingsManager, configure
+from scrape_kit import SettingsManager, configure, configure_defaults
 
 from bet_crawler.crawl_core.generate_slips import generate_slips
 from bet_crawler.crawl_core.merge import merge

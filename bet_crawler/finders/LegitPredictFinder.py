@@ -1,13 +1,13 @@
-"""Match finder for legitpredict.com predictions."""
+"""Match finder for legitpredict.com predictions (scrape-kit v0.4.0)."""
+
+from datetime import datetime, timedelta
+
+from scrape_kit import ScrapeMode, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
-
-from datetime import datetime, timedelta
-
-from bs4 import BeautifulSoup
-from scrape_kit import ScrapeMode, scrape
 
 from bet_framework.core.Match import *
 
@@ -18,7 +18,7 @@ LEGITPREDICT_NAME = "legitpredict"
 
 
 class LegitPredictFinder(BaseMatchFinder):
-    """Scrapes legitpredict.com daily prediction listings."""
+    """Scrapes legitpredict.com daily prediction listings using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -40,21 +40,38 @@ class LegitPredictFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.STEALTH,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing the match table body."""
+        sel = parse(html, url=url)
+        if not sel.css("tbody tr"):
+            return "missing-match-rows"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one legitpredict page and emit matches via callback."""
         try:
-            if "OOPS! NO GAME HERE" in html:
+            sel = parse(html, url=url)
+
+            if "OOPS! NO GAME HERE" in sel.get():
                 logger.info(f"No games found for {url}")
                 return
-            dt_obj = datetime.strptime(url.split("dt=")[-1], "%d-%m-%Y")
-            soup = BeautifulSoup(html, "html.parser")
-            matches_trs = soup.find("div", class_="content nopaddingsmall").find("tbody").find_all("tr")
 
-            for tr in matches_trs:
+            dt_obj = datetime.strptime(url.split("dt=")[-1], "%d-%m-%Y")
+
+            content_div = sel.css("div.content.nopaddingsmall").first()
+            if content_div is None:
+                return
+            tbody = content_div.css("tbody").first()
+            if tbody is None:
+                return
+
+            for tr in tbody.css("tr"):
                 try:
-                    tds = tr.find_all("td")
+                    tds = tr.css("td")
                     if len(tds) < 4:
                         log_event(
                             logger,
@@ -67,11 +84,17 @@ class LegitPredictFinder(BaseMatchFinder):
                             url=url,
                         )
                         continue
-                    home_team = tds[2].text.strip().split("VS")[0].strip()
-                    away_team = tds[2].text.strip().split("VS")[1].strip()
+
+                    team_text = tds[2].text.strip()
+                    parts = team_text.split("VS")
+                    if len(parts) < 2:
+                        continue
+                    home_team = parts[0].strip()
+                    away_team = parts[1].strip()
+
                     score_parts = tds[3].text.strip().split("-")
                     time_parts = tds[0].text.strip().split(":")
-                    # skip unless both score parts and HH:MM parse
+
                     if len(score_parts) < 2 or len(time_parts) < 2:
                         log_event(
                             logger,
@@ -101,11 +124,12 @@ class LegitPredictFinder(BaseMatchFinder):
                             url=url,
                         )
                         continue
+
                     score = Score(LEGITPREDICT_NAME, home_score, away_score)
 
-                    dt_obj = dt_obj.replace(hour=hour, minute=minute).replace(hour=0, minute=0, second=0, microsecond=0)
+                    match_dt = dt_obj.replace(hour=hour, minute=minute).replace(hour=0, minute=0, second=0, microsecond=0)
 
-                    self.add_match(Match(home_team, away_team, dt_obj, score, None, None))
+                    self.add_match(Match(home_team, away_team, match_dt, score, None, None))
 
                 except Exception as e:
                     exception_event(

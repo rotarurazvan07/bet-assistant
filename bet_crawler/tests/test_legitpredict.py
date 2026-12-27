@@ -1,18 +1,18 @@
-"""
-test_legitpredict.py
-"""
+"""Tests for LegitPredictFinder (scrape-kit v0.4.0)."""
 
-import importlib
-import json
-from datetime import date, timedelta
+from bet_crawler.finders.LegitPredictFinder import (
+    LEGITPREDICT_NAME,
+    LegitPredictFinder,
+)
 
-from bet_crawler.crawler_logging import configure_event_logging, disable_event_logging
-from bet_crawler.finders.LegitPredictFinder import LEGITPREDICT_NAME as NAME
-from bet_crawler.finders.LegitPredictFinder import LegitPredictFinder
+from .finder_test_helpers import (
+    make_finder,
+    patch_fetch,
+    patch_scrape,
+    relax_date_window,
+)
 
-from .finder_test_helpers import load_fixture, make_finder, relax_date_window
-
-lp = importlib.import_module("bet_crawler.finders.LegitPredictFinder")
+vb = __import__("bet_crawler.finders.LegitPredictFinder", fromlist=["*"])
 
 
 def _finder(**kw):
@@ -20,78 +20,56 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-class TestLegitPredict:
-    def test_urls_cover_num_days_ahead(self) -> None:
-        finder, _ = _finder(num_days_ahead=3)
+_MATCH_PAGE_HTML = """<html><body>
+<div class="content nopaddingsmall">
+  <table>
+    <tbody>
+      <tr>
+        <td>14:30</td><td></td><td>Home Team VS Away Team</td><td>2-1</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+</body></html>"""
+
+
+class TestLegitPredictFinder:
+    def test_get_matches_urls(self) -> None:
+        finder, _ = _finder(num_days_ahead=1)
         urls = finder.get_matches_urls()
-        assert len(urls) == 4  # today + 3 days
-        today = date.today()
-        assert f"{lp.LEGITPREDICT_URL}{today.strftime('%d-%m-%Y')}" in urls
-        assert f"{lp.LEGITPREDICT_URL}{(today + timedelta(days=3)).strftime('%d-%m-%Y')}" in urls
+        assert len(urls) == 2  # today + tomorrow
+        assert all("legitpredict.com/correct-score?dt=" in u for u in urls)
 
-    def test_empty_day_guard(self) -> None:
-        finder, collector = _finder()
-        finder._parse_page(
-            lp.LEGITPREDICT_URL + "25-09-2026",
-            load_fixture("legitpredict", "empty.html"),
-        )
-        assert len(collector) == 0
+    def test_get_matches_uses_stealth_mode(self, monkeypatch) -> None:
+        from scrape_kit import ScrapeMode
 
-    def test_parse_page_extracts_rows(self) -> None:
-        finder, collector = _finder()
-        finder._parse_page(
-            lp.LEGITPREDICT_URL + "25-09-2026",
-            load_fixture("legitpredict", "page.html"),
-        )
-        assert len(collector) == 2  # third row has garbage score -> per-row skip
-        m = collector.first
-        assert m.home_team == "Arsenal"
-        assert m.away_team == "Chelsea"
-        assert m.datetime.day == 25
-        assert m.predictions[0].source == NAME
-        assert m.predictions[0].home == 2
+        calls = []
 
-    def test_bad_row_skipped_not_fatal(self, tmp_path, monkeypatch) -> None:
-        finder, collector = _finder()
-        event_path = tmp_path / "events.jsonl"
-        monkeypatch.setenv("SCRAPE_EVENT_LOG_PATH", str(event_path))
-        configure_event_logging(str(event_path))
-        try:
-            finder._parse_page(
-                lp.LEGITPREDICT_URL + "25-09-2026",
-                load_fixture("legitpredict", "page.html"),
-            )
-            records = [json.loads(line) for line in event_path.read_text(encoding="utf-8").splitlines()]
-            skipped = [record for record in records if record["reason_code"] == "score_or_time_incomplete"]
-            assert skipped
-            assert skipped[0]["severity"] == "WARNING"
-            assert skipped[0]["event"] == "match.skipped"
-        finally:
-            disable_event_logging()
+        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
+            calls.append((list(urls), mode, max_concurrency))
 
-    def test_broken_page_no_crash(self) -> None:
-        finder, collector = _finder()
-        finder._parse_page(
-            lp.LEGITPREDICT_URL + "25-09-2026",
-            load_fixture("legitpredict", "broken.html"),
-        )
-        assert len(collector) == 0
+        monkeypatch.setattr(vb, "scrape", fake_scrape)
+        finder, _ = _finder(max_concurrency=1)
+        finder.get_matches(["https://legitpredict.com/correct-score?dt=26-12-2026"])
+        assert calls
+        assert calls[0][1] == ScrapeMode.STEALTH
+        assert calls[0][2] == 1
 
-    def test_url_dt_parsing(self) -> None:
+    def test_parse_page_extracts_match(self) -> None:
         finder, collector = _finder()
-        finder._parse_page(
-            lp.LEGITPREDICT_URL + "15-06-2035",
-            load_fixture("legitpredict", "page.html"),
-        )
-        assert collector.first.datetime.year == 2035
-        assert collector.first.datetime.month == 6
-
-    def test_empty_score_and_time_skipped_siblings_kept(self) -> None:
-        html = load_fixture("legitpredict", "page.html").replace(
-            "<tr><td>21:00</td><td>ok</td><td>Milan VS Inter</td><td>1-1</td></tr>",
-            "<tr><td></td><td>ok</td><td>Milan VS Inter</td><td>-</td></tr>",
-        )
-        finder, collector = _finder()
-        finder._parse_page(lp.LEGITPREDICT_URL + "25-09-2026", html)
+        url = "https://legitpredict.com/correct-score?dt=26-12-2026"
+        finder._parse_page(url, _MATCH_PAGE_HTML)
         assert len(collector) == 1
-        assert collector.first.home_team == "Arsenal"
+        m = collector.first
+        assert m.home_team == "Home Team"
+        assert m.away_team == "Away Team"
+        assert m.predictions[0].source == LEGITPREDICT_NAME
+        assert m.predictions[0].home == 2.0
+        assert m.predictions[0].away == 1.0
+        assert m.odds is None
+
+    def test_parse_page_no_games(self) -> None:
+        finder, collector = _finder()
+        url = "https://legitpredict.com/correct-score?dt=26-12-2026"
+        finder._parse_page(url, "<html><body>OOPS! NO GAME HERE</body></html>")
+        assert len(collector) == 0

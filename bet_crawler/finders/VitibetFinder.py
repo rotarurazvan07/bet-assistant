@@ -1,15 +1,14 @@
-"""Match finder for vitibet.com predictions."""
+"""Match finder for vitibet.com predictions (scrape-kit v0.4.0)."""
 
 import re
 from datetime import datetime
 
-from bs4 import BeautifulSoup, Tag
+from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
-
-from scrape_kit import ScrapeMode, fetch, scrape
 
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
@@ -54,7 +53,7 @@ TOP_LEAGUES = {
 
 
 class VitibetFinder(BaseMatchFinder):
-    """Scrapes vitibet.com daily prediction listings."""
+    """Scrapes vitibet.com daily prediction listings using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for vitibet (see BaseMatchFinder)."""
@@ -66,26 +65,52 @@ class VitibetFinder(BaseMatchFinder):
             return list(TOP_LEAGUES.keys())
         else:
             html = fetch(VITIBET_URL, stealthy_headers=True)
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=VITIBET_URL)
 
-            kokos_tag = soup.find("ul", id="primarne").find("kokos")
+            # <ul id="primarne"><kokos> ... <li><a href="...">league</a></li> ...
+            primarne = sel.css("ul#primarne").first()
+            if primarne is None:
+                log_event(
+                    logger,
+                    event="source.discovery.failed",
+                    reason_code="league_container_missing",
+                    level=30,
+                    message="Vitibet primarne league container not found",
+                    source_key="vitibet",
+                    url=VITIBET_URL,
+                )
+                return []
+
+            kokos = primarne.css("kokos").first()
+            if kokos is None:
+                log_event(
+                    logger,
+                    event="source.discovery.failed",
+                    reason_code="kokos_tag_missing",
+                    level=30,
+                    message="Vitibet kokos tag not found",
+                    source_key="vitibet",
+                    url=VITIBET_URL,
+                )
+                return []
+
+            # All <li> siblings after <kokos> inside #primarne, then their <a> hrefs
+            league_links = sel.xpath("//ul[@id='primarne']/kokos/following-sibling::li/a")
             league_urls = []
-            for sibling in kokos_tag.find_next_siblings():
-                if isinstance(sibling, Tag) and sibling.name == "li":
-                    link = sibling.find("a")
-                    if not link:
-                        log_event(
-                            logger,
-                            event="source.discovery.candidate_skipped",
-                            outcome="warning",
-                            reason_code="league_link_missing",
-                            level=30,
-                            message="Skipping Vitibet league entry without a link",
-                            source_key="vitibet",
-                        )
-                        continue
-                    href = link.get("href", "")
-                    league_urls.append("https://www.vitibet.com" + href)
+            for link in league_links:
+                href = link.attrib.get("href", "")
+                if not href:
+                    log_event(
+                        logger,
+                        event="source.discovery.candidate_skipped",
+                        outcome="warning",
+                        reason_code="league_link_missing",
+                        level=30,
+                        message="Skipping Vitibet league entry without a link",
+                        source_key="vitibet",
+                    )
+                    continue
+                league_urls.append("https://www.vitibet.com" + href)
 
             logger.info(f"Found {len(league_urls)} leagues to scrape")
             return league_urls
@@ -97,31 +122,52 @@ class VitibetFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing the upcoming-match-wrapper links."""
+        sel = parse(html, url=url)
+        if not sel.css("a.upcoming-match-wrapper"):
+            return "missing-match-links"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one vitibet page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            for match_link in soup.find_all("a", class_="upcoming-match-wrapper"):
+            for match_link in sel.css("body a"):
+                cls = match_link.attrib.get("class") or ""
+                if "upcoming-match-wrapper" not in cls:
+                    continue
                 try:
-                    prev_date_div = match_link.find_previous("div", style=lambda x: x and "background: linear-gradient" in x)
-                    date_span = prev_date_div.find("span", string=re.compile(r"\d{2}\.\d{2}\.\d{4}"))
-                    date_str = date_span.text.strip()
+                    # Find the date div within this match link (first div containing a date)
+                    date_str = None
+                    for div in match_link.css("div"):
+                        m = re.search(r"(\d{2}\.\d{2}\.\d{4})", div.text)
+                        if m:
+                            date_str = m.group(1)
+                            break
+                    if not date_str:
+                        continue
                     match_datetime = datetime.strptime(date_str, "%d.%m.%Y").replace(hour=0, minute=0, second=0)
 
                     # Home team
-                    home_div = match_link.find("div", class_="mc-team")
-                    home_team = home_div.find("span").text.strip()
+                    home_div = match_link.css("div.mc-team").first()
+                    home_team = home_div.css("span").first().text.strip()
 
-                    # Away team
-                    away_divs = match_link.find_all("div", class_="mc-team")
-                    away_team = away_divs[1].find("span").text.strip()
+                    # Away team - second mc-team div
+                    away_divs = match_link.css("div.mc-team")
+                    if len(away_divs) < 2:
+                        continue
+                    away_team = away_divs[1].css("span").first().text.strip()
 
                     # Score prediction
-                    score_div = match_link.find("div", class_="mc-score")
-                    if score_div.text == "- : -":
+                    score_div = match_link.css("div.mc-score").first()
+                    score_text = score_div.text.strip() if score_div else ""
+                    if score_text == "- : -":
                         log_event(
                             logger,
                             event="match.skipped",
@@ -133,8 +179,7 @@ class VitibetFinder(BaseMatchFinder):
                             url=url,
                         )
                         continue
-                    tokens = [] if score_div is None else score_div.text.strip().split(" : ")
-                    # skip if token is not a number
+                    tokens = score_text.split(" : ")
                     if len(tokens) < 2:
                         log_event(
                             logger,
@@ -157,7 +202,7 @@ class VitibetFinder(BaseMatchFinder):
                             outcome="warning",
                             reason_code="score_invalid",
                             level=30,
-                            message=f"Skipping Vitibet row with non-numeric score {score_div.text!r}",
+                            message=f"Skipping Vitibet row with non-numeric score {score_text!r}",
                             source_key="vitibet",
                             url=url,
                         )
