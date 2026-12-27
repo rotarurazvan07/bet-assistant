@@ -16,6 +16,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 EXTRATIPS_BASE = "https://extratips.com"
 EXTRATIPS_NAME = "extratips"
@@ -195,7 +196,7 @@ class ExtraTipsFinder(BaseMatchFinder):
 
     def _extract_teams(self, sel, url):
         """Team names from the h1 (preferred) or the page title."""
-        h1 = sel.css("h1").first()
+        h1 = first_or_none(sel.css("h1"))
         title = h1.text.strip() if h1 else (sel.css("title").first().text.strip() if sel.css("title") else "")
         head = title.split(":", 1)[0]
         if " vs " in head:

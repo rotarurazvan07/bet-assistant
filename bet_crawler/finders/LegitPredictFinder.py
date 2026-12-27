@@ -12,6 +12,7 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 LEGITPREDICT_URL = "https://legitpredict.com/correct-score?dt="
 LEGITPREDICT_NAME = "legitpredict"
@@ -62,10 +63,10 @@ class LegitPredictFinder(BaseMatchFinder):
 
             dt_obj = datetime.strptime(url.split("dt=")[-1], "%d-%m-%Y")
 
-            content_div = sel.css("div.content.nopaddingsmall").first()
+            content_div = first_or_none(sel.css("div.content.nopaddingsmall"))
             if content_div is None:
                 return
-            tbody = content_div.css("tbody").first()
+            tbody = first_or_none(content_div.css("tbody"))
             if tbody is None:
                 return
 

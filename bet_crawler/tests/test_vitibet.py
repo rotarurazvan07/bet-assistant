@@ -1,21 +1,19 @@
-"""Tests for VitibetFinder (scrape-kit v0.4.0)."""
+"""
+test_vitibet.py
+"""
 
-from datetime import datetime
+import importlib
 
-from bet_crawler.finders.VitibetFinder import (
-    VITIBET_NAME,
-    TOP_LEAGUES,
-    VitibetFinder,
-)
+from bet_crawler.finders.VitibetFinder import VITIBET_NAME, VitibetFinder
 
 from .finder_test_helpers import (
+    load_fixture,
     make_finder,
     patch_fetch,
-    patch_scrape,
     relax_date_window,
 )
 
-vb = __import__("bet_crawler.finders.VitibetFinder", fromlist=["*"])
+vb = importlib.import_module("bet_crawler.finders.VitibetFinder")
 
 
 def _finder(**kw):
@@ -23,77 +21,48 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-_LEAGUE_DISCOVERY_HTML = """<html><body>
-<ul id="primarne">
-  <kokos></kokos>
-  <li><a href="/index.php?clanek=leagues&sekce=fotbal&liga=39&lang=en">Premier League</a></li>
-  <li><a href="/index.php?clanek=leagues&sekce=fotbal&liga=3&lang=en">Europa League</a></li>
-</ul>
-</body></html>"""
-
-_MATCH_PAGE_HTML = """<html><body>
-<a class="upcoming-match-wrapper">
-  <div style="background: linear-gradient(90deg, #fff, #000);">
-    <span>15.03.2035</span>
-  </div>
-  <div class="mc-team"><span>Home Team</span></div>
-  <div class="mc-team"><span>Away Team</span></div>
-  <div class="mc-score">2 : 1</div>
-</a>
-</body></html>"""
-
-
-class TestVitibetFinder:
-    def test_top_leagues_keys_are_urls(self) -> None:
-        assert all("vitibet.com" in url for url in TOP_LEAGUES)
-
-    def test_get_matches_urls_top_leagues(self) -> None:
+class TestVitibet:
+    def test_top_leagues_urls(self) -> None:
         finder, _ = _finder(top_leagues_only=True)
-        urls = finder.get_matches_urls()
-        assert urls == list(TOP_LEAGUES.keys())
+        assert finder.get_matches_urls() == list(vb.TOP_LEAGUES.keys())
 
-    def test_get_matches_urls_discovery(self, monkeypatch) -> None:
-        def fake_fetch(url, **kwargs):
-            return _LEAGUE_DISCOVERY_HTML
-
-        monkeypatch.setattr(vb, "fetch", fake_fetch)
+    def test_non_top_kokos_branch(self, monkeypatch) -> None:
+        hub = '<html><body><ul id="primarne"><kokos></kokos><li><a href="index.php?clanek=leagues&liga=39&lang=en"></a></li><li></li></ul></body></html>'
+        patch_fetch(monkeypatch, vb, {vb.VITIBET_URL: hub})
         finder, _ = _finder(top_leagues_only=False)
         urls = finder.get_matches_urls()
-        assert len(urls) == 2
-        assert all("vitibet.com" in u for u in urls)
+        assert urls == ["https://www.vitibet.com" + "index.php?clanek=leagues&liga=39&lang=en"]
 
-    def test_get_matches_uses_fast_mode(self, monkeypatch) -> None:
-        from scrape_kit import ScrapeMode
-
-        calls = []
-
-        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
-            calls.append((list(urls), mode, max_concurrency))
-
-        monkeypatch.setattr(vb, "scrape", fake_scrape)
-        finder, _ = _finder(max_concurrency=1)
-        finder.get_matches(["https://www.vitibet.com/x"])
-        assert calls
-        assert calls[0][1] == ScrapeMode.FAST
-        assert calls[0][2] == 1
-
-    def test_parse_page_extracts_match(self) -> None:
+    def test_parse_page_extracts_matches(self) -> None:
         finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        finder._parse_page(url, _MATCH_PAGE_HTML)
-        assert len(collector) == 1
+        url = next(iter(vb.TOP_LEAGUES))
+        finder._parse_page(url, load_fixture("vitibet", "league.html"))
+        assert len(collector) == 2
         m = collector.first
-        assert m.home_team == "Home Team"
-        assert m.away_team == "Away Team"
-        assert m.datetime == datetime(2035, 3, 15, 0, 0, 0)
+        assert m.home_team == "Juventus"
+        assert m.away_team == "Napoli"
+        assert m.datetime.year == 2035
         assert m.predictions[0].source == VITIBET_NAME
         assert m.predictions[0].home == 2.0
-        assert m.predictions[0].away == 1.0
-        assert m.odds is None
+        assert m.league is not None
 
-    def test_parse_page_score_unavailable_skipped(self) -> None:
+    def test_date_from_gradient_div(self) -> None:
         finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        html = _MATCH_PAGE_HTML.replace("2 : 1", "- : -")
-        finder._parse_page(url, html)
+        url = next(iter(vb.TOP_LEAGUES))
+        finder._parse_page(url, load_fixture("vitibet", "league.html"))
+        assert all(m.datetime.month == 6 and m.datetime.day == 15 for m in collector.matches)
+
+    def test_broken_structure_no_crash(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("vitibet", "broken.html"))
         assert len(collector) == 0
+
+    def test_dash_score_skipped_siblings_kept(self) -> None:
+        html = load_fixture("vitibet", "league.html").replace(
+            '<div class="mc-score">1 : 1</div>', '<div class="mc-score">- : -</div>'
+        )
+        finder, collector = _finder()
+        url = next(iter(vb.TOP_LEAGUES))
+        finder._parse_page(url, html)
+        assert len(collector) == 1
+        assert collector.first.home_team == "Juventus"

@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 FOOTBALL_SUPER_TIPS_BASE = "https://www.footballsuper.tips/"
 FOOTBALL_SUPER_TIPS_NAME = "footballsuper"
@@ -54,7 +55,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
     def _quality_gate(self, url: str, html: str) -> str | None:
         """Reject pages missing league group containers."""
         sel = parse(html, url=url)
-        if not sel.css(re.compile(r"group\s+w-100")):
+        if not sel.css("div.group.w-100"):
             return "missing-league-groups"
         return None
 
@@ -76,17 +77,17 @@ class FootballSuperTipsFinder(BaseMatchFinder):
 
                 for pool in pool_lists:
                     try:
-                        gamelink = pool.css("a.gamelink").first()
+                        gamelink = first_or_none(pool.css("a.gamelink"))
                         if gamelink is None:
                             continue
 
-                        item = gamelink.css("div.pool_list_item").first()
+                        item = first_or_none(gamelink.css("div.pool_list_item"))
                         if item is None:
                             continue
 
                         # Extract teams from .homedisp and .awaydisp
-                        home_div = item.css("div.homedisp").first()
-                        away_div = item.css("div.awaydisp").first()
+                        home_div = first_or_none(item.css("div.homedisp"))
+                        away_div = first_or_none(item.css("div.awaydisp"))
 
                         if home_div is None or away_div is None:
                             continue
@@ -98,7 +99,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                             continue
 
                         # Extract date from .datedisp (format: "DD/MM/YY HH:MM")
-                        date_div = item.css("div.datedisp").first()
+                        date_div = first_or_none(item.css("div.datedisp"))
                         if date_div is None:
                             logger.debug(f"No date found for {home_team} vs {away_team}")
                             continue
@@ -122,7 +123,7 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                             continue
 
                         # Extract score from .prediresults (format: "X-Y" or "X:Y")
-                        score_span = item.css("span.prediresults").first()
+                        score_span = first_or_none(item.css("span.prediresults"))
                         if score_span is None:
                             logger.debug(f"No score found for {home_team} vs {away_team}")
                             continue

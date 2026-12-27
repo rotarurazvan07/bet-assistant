@@ -12,6 +12,7 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 BETCLAN_NAME = "betclan"
 BETCLAN_URL = "https://www.betclan.com/predictions/"
@@ -40,7 +41,7 @@ class BetClanFinder(BaseMatchFinder):
 
             matches_anchors = sel.css("div.bclisttip")
             for anchor in matches_anchors:
-                a = anchor.css("a").first()
+                a = first_or_none(anchor.css("a"))
                 if a is not None:
                     href = a.attrib.get("href")
                     if href:
@@ -75,14 +76,14 @@ class BetClanFinder(BaseMatchFinder):
             home_team = sel.css("div.teamtophome").first().text.strip()
             away_team = sel.css("div.teamtopaway").first().text.strip()
 
-            date_span = sel.css("span.dategamedetailsis").first()
+            date_span = first_or_none(sel.css("span.dategamedetailsis"))
             date_str = date_span.text.strip().replace("Date ", "").split(" ")[0]
             current_date = datetime.strptime(date_str, "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
 
-            predione = sel.css("div.predione").first()
+            predione = first_or_none(sel.css("div.predione"))
             if predione is None:
                 return
-            parttwo = predione.css("div.parttwo").first()
+            parttwo = first_or_none(predione.css("div.parttwo"))
             h5s = parttwo.css("h5")
             score_str = h5s[-1].text.strip()
             predictions = [

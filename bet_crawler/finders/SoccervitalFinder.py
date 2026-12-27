@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 SOCCERVITAL_URL = "https://www.soccervital.com/"
 SOCCERVITAL_NAME = "soccervital"
@@ -83,9 +84,8 @@ class SoccervitalFinder(BaseMatchFinder):
     def _quality_gate(self, url: str, html: str) -> str | None:
         """Reject pages missing the upcoming predictions table."""
         sel = parse(html, url=url)
-        if not sel.css("h2:-soup-contains('Upcoming Predictions')"):
-            if not sel.css("table.main"):
-                return "missing-predictions-table"
+        if not sel.css("table.main"):
+            return "missing-predictions-table"
         return None
 
     def _parse_page(self, url, html) -> None:
@@ -102,12 +102,12 @@ class SoccervitalFinder(BaseMatchFinder):
                 logger.info(f"No 'Upcoming Predictions' section in {url}")
                 return
 
-            table = sel.css("table.main").first()
+            table = first_or_none(sel.css("table.main"))
             if table is None:
                 logger.info(f"No predictions table after 'Upcoming Predictions' in {url}")
                 return
 
-            tbody = table.css("tbody").first()
+            tbody = first_or_none(table.css("tbody"))
             if tbody is None:
                 return
 
@@ -116,12 +116,12 @@ class SoccervitalFinder(BaseMatchFinder):
             rows = tbody.css("tr.twom")
             for row in rows:
                 try:
-                    home_cell = row.css("td.home").first()
+                    home_cell = first_or_none(row.css("td.home"))
                     if home_cell is None:
                         continue
-                    hometeam_div = home_cell.css("div.hometeam").first()
-                    away_cell = row.css("td.away").first()
-                    awayteam_div = away_cell.css("div.awayteam").first() if away_cell else None
+                    hometeam_div = first_or_none(home_cell.css("div.hometeam"))
+                    away_cell = first_or_none(row.css("td.away"))
+                    awayteam_div = first_or_none(away_cell.css("div.awayteam")) if away_cell else None
 
                     if hometeam_div is None or awayteam_div is None:
                         continue
@@ -129,9 +129,9 @@ class SoccervitalFinder(BaseMatchFinder):
                     home_team = hometeam_div.text.strip()
                     away_team = awayteam_div.text.strip()
 
-                    date_td = row.css("td").first()
-                    timegame_a = date_td.css("a.timegame").first() if date_td else None
-                    if not timegame_a:
+                    date_td = first_or_none(row.css("td"))
+                    timegame_a = first_or_none(date_td.css("a.timegame")) if date_td else None
+                    if timegame_a is None:
                         continue
 
                     date_str = timegame_a.text.strip()

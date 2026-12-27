@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 VITIBET_URL = "https://www.vitibet.com/index.php?clanek=quicktips&sekce=fotbal&lang=en"
 VITIBET_NAME = "vitibet"
@@ -68,7 +69,7 @@ class VitibetFinder(BaseMatchFinder):
             sel = parse(html, url=VITIBET_URL)
 
             # <ul id="primarne"><kokos> ... <li><a href="...">league</a></li> ...
-            primarne = sel.css("ul#primarne").first()
+            primarne = first_or_none(sel.css("ul#primarne"))
             if primarne is None:
                 log_event(
                     logger,
@@ -81,7 +82,7 @@ class VitibetFinder(BaseMatchFinder):
                 )
                 return []
 
-            kokos = primarne.css("kokos").first()
+            kokos = first_or_none(primarne.css("kokos"))
             if kokos is None:
                 log_event(
                     logger,
@@ -138,24 +139,28 @@ class VitibetFinder(BaseMatchFinder):
         try:
             sel = parse(html, url=url)
 
-            for match_link in sel.css("body a"):
-                cls = match_link.attrib.get("class") or ""
-                if "upcoming-match-wrapper" not in cls:
-                    continue
+            for match_link in sel.css("a.upcoming-match-wrapper"):
                 try:
-                    # Find the date div within this match link (first div containing a date)
+                    # The date lives in a style-attributed div that PRECEDES the
+                    # match link (a sibling, not a descendant).
                     date_str = None
-                    for div in match_link.css("div"):
-                        m = re.search(r"(\d{2}\.\d{2}\.\d{4})", div.text)
+                    date_div = first_or_none(
+                        match_link.xpath(
+                            "preceding-sibling::div[contains(@style, 'background: linear-gradient')][1]"
+                        )
+                    )
+                    if date_div is not None:
+                        m = re.search(r"(\d{2}\.\d{2}\.\d{4})", desc_text(date_div))
                         if m:
                             date_str = m.group(1)
-                            break
                     if not date_str:
                         continue
                     match_datetime = datetime.strptime(date_str, "%d.%m.%Y").replace(hour=0, minute=0, second=0)
 
                     # Home team
-                    home_div = match_link.css("div.mc-team").first()
+                    home_div = first_or_none(match_link.css("div.mc-team"))
+                    if home_div is None:
+                        continue
                     home_team = home_div.css("span").first().text.strip()
 
                     # Away team - second mc-team div
@@ -165,8 +170,8 @@ class VitibetFinder(BaseMatchFinder):
                     away_team = away_divs[1].css("span").first().text.strip()
 
                     # Score prediction
-                    score_div = match_link.css("div.mc-score").first()
-                    score_text = score_div.text.strip() if score_div else ""
+                    score_div = first_or_none(match_link.css("div.mc-score"))
+                    score_text = desc_text(score_div).strip() if score_div else ""
                     if score_text == "- : -":
                         log_event(
                             logger,

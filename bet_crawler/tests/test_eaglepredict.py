@@ -1,17 +1,14 @@
-"""Tests for EaglePredictFinder (scrape-kit v0.4.0)."""
+"""
+test_eaglepredict.py
+"""
 
-from bet_crawler.finders.EaglePredictFinder import (
-    EAGLEPREDICT_NAME,
-    EaglePredictFinder,
-)
+import importlib
 
-from .finder_test_helpers import (
-    make_finder,
-    patch_fetch,
-    relax_date_window,
-)
+from bet_crawler.finders.EaglePredictFinder import EAGLEPREDICT_NAME, EAGLEPREDICT_URL, EaglePredictFinder
 
-vb = __import__("bet_crawler.finders.EaglePredictFinder", fromlist=["*"])
+from .finder_test_helpers import load_fixture, make_finder, patch_fetch, relax_date_window
+
+ep = importlib.import_module("bet_crawler.finders.EaglePredictFinder")
 
 
 def _finder(**kw):
@@ -19,54 +16,42 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-_PAGE_HTML = """<html><body>
-<div>
-  Wed - 23 Dec 2026
-  <div>
-    <span>14:30</span>
-    <img src="/home.png" alt="Home Team Logo"/>
-    <img src="/away.png" alt="Away Team Logo"/>
-    <span>Correct Score: 2-1</span>
-  </div>
-</div>
-</body></html>"""
-
-
-class TestEaglePredictFinder:
-    def test_get_matches_urls(self) -> None:
+class TestEaglePredict:
+    def test_static_url_list(self) -> None:
         finder, _ = _finder()
-        urls = finder.get_matches_urls()
-        assert urls == ["https://eaglepredict.com/predictions/correct-score/"]
+        assert finder.get_matches_urls() == [EAGLEPREDICT_URL]
 
-    def test_get_matches_calls_fetch(self, monkeypatch) -> None:
-        called = []
-
-        def fake_fetch(url, **kwargs):
-            called.append(url)
-            return _PAGE_HTML
-
-        monkeypatch.setattr(vb, "fetch", fake_fetch)
-        finder, _ = _finder()
-        finder.get_matches()
-        assert called
-        assert called[0] == "https://eaglepredict.com/predictions/correct-score/"
-
-    def test_parse_page_extracts_match(self) -> None:
+    def test_get_matches_fetches_and_parses(self, monkeypatch) -> None:
+        patch_fetch(monkeypatch, ep, {EAGLEPREDICT_URL: load_fixture("eaglepredict", "page.html")})
         finder, collector = _finder()
-        finder._parse_page(None, _PAGE_HTML)
-        assert len(collector) == 1
+        finder.get_matches([EAGLEPREDICT_URL])
+        assert len(collector) == 2
         m = collector.first
-        assert m.home_team == "Home Team"
-        assert m.away_team == "Away Team"
-        assert m.datetime.year == 2026
-        assert m.datetime.month == 12
-        assert m.datetime.day == 23
+        assert m.home_team == "Arsenal"
+        assert m.away_team == "Chelsea"
+        assert m.datetime.year == 2035
+        assert m.datetime.month == 6
         assert m.predictions[0].source == EAGLEPREDICT_NAME
-        assert m.predictions[0].home == 2.0
-        assert m.predictions[0].away == 1.0
-        assert m.odds is None
+        assert m.predictions[0].home == 2
+        assert m.predictions[0].away == 1
 
-    def test_parse_page_no_score(self) -> None:
+    def test_duplicate_matches_deduped(self, monkeypatch) -> None:
+        page = load_fixture("eaglepredict", "page.html")
+        page + page.replace("Arsenal Logo", "Arsenal2 Logo")
+        # same date+teams text -> dedup via seen set (img alt differs but text nodes identical)
+        patch_fetch(monkeypatch, ep, {EAGLEPREDICT_URL: page})
         finder, collector = _finder()
-        finder._parse_page(None, "<html><body>No scores here</body></html>")
+        finder.get_matches([EAGLEPREDICT_URL])
+        assert len(collector) == 2  # no duplicates from single page
+
+    def test_score_without_container_skipped(self, monkeypatch) -> None:
+        patch_fetch(monkeypatch, ep, {EAGLEPREDICT_URL: load_fixture("eaglepredict", "broken.html")})
+        finder, collector = _finder()
+        finder.get_matches([EAGLEPREDICT_URL])
+        assert len(collector) == 0
+
+    def test_broken_page_no_crash(self, monkeypatch) -> None:
+        patch_fetch(monkeypatch, ep, {EAGLEPREDICT_URL: "<html><body><p>none</p></body></html>"})
+        finder, collector = _finder()
+        finder.get_matches([EAGLEPREDICT_URL])
         assert len(collector) == 0

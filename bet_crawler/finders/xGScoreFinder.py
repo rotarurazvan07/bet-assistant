@@ -15,6 +15,7 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import Match, Odds, Score
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 XGSCORE_URL = "https://xgscore.io/predictions/correct-score"
 XGSCORE_NAME = "xgscore"
@@ -50,10 +51,10 @@ class xGScoreFinder(BaseMatchFinder):
                 """)
                 if clicked:
                     logger.info("Successfully switched to Week view")
-                    session.wait_for_timeout(5000)
+                    time.sleep(5)
                 else:
                     logger.info("Could not find 'Week' button; using default view")
-                    session.wait_for_timeout(2000)
+                    time.sleep(2)
             except Exception as e:
                 logger.warning(
                     "Failed to switch xGScore to Week view; using the current view: %s",
@@ -70,10 +71,14 @@ class xGScoreFinder(BaseMatchFinder):
 
             html = session.page.content() or ""
 
+        if not html:
+            logger.info("Found 0 matches.")
+            return matches_urls
+
         sel = parse(html, url=XGSCORE_URL)
         fixtures = sel.css("div.xgs-category-forecast-fixture")
         for fixture in fixtures:
-            href_tag = fixture.css("a.xgs-category-forecast-fixture_teams").first()
+            href_tag = first_or_none(fixture.css("a.xgs-category-forecast-fixture_teams"))
             if href_tag is None or not href_tag.attrib.get("href"):
                 log_event(
                     logger,
@@ -123,7 +128,7 @@ class xGScoreFinder(BaseMatchFinder):
             away_team = team_els[1].text.strip()
 
             try:
-                date_el = sel.css("div.xgs-game-header_datetime").first()
+                date_el = first_or_none(sel.css("div.xgs-game-header_datetime"))
                 if date_el is None:
                     raise ValueError("datetime element missing")
                 date_str = date_el.text.strip()
@@ -134,8 +139,8 @@ class xGScoreFinder(BaseMatchFinder):
                     hour=0, minute=0
                 )
             except (AttributeError, ValueError, TypeError) as exc:
-                date_el = sel.css("div.xgs-game-header_datetime").first()
-                date_text = date_el.get(" ", strip=True) if date_el else ""
+                date_el = first_or_none(sel.css("div.xgs-game-header_datetime"))
+                date_text = desc_text(date_el)
                 if "finished" in date_text.casefold():
                     logger.info("Match finished")
                     return

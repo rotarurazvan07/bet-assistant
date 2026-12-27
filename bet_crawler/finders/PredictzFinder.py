@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 PREDICTZ_URL = "https://www.predictz.com/"
 PREDICTZ_NAME = "predictz"
@@ -67,7 +68,7 @@ class PredictzFinder(BaseMatchFinder):
             page = fetch(PREDICTZ_URL, stealthy_headers=False)
             sel = parse(page, url=PREDICTZ_URL)
 
-            nav_select = sel.css(".dd.nav-select").first()
+            nav_select = first_or_none(sel.css(".dd.nav-select"))
             if nav_select is None:
                 log_event(
                     logger,
@@ -145,40 +146,36 @@ class PredictzFinder(BaseMatchFinder):
                 if entry.css("h2"):
                     date_str = entry.css("h2").first().text
                     clean = re.sub(r"(\d+)(st|nd|rd|th)", r"\1", date_str).replace(",", "")
-                    # clean looks like "Monday 23 December 2035"
-                    parts = clean.split()
-                    _MONTHS = {
-                        "January": 1, "February": 2, "March": 3, "April": 4,
-                        "May": 5, "June": 6, "July": 7, "August": 8,
-                        "September": 9, "October": 10, "November": 11, "December": 12,
-                    }
-                    match_datetime = datetime(
-                        int(parts[3]), _MONTHS[parts[2]], int(parts[1])
+                    match_datetime = next(
+                        dt
+                        for y in range(datetime.now().year - 1, datetime.now().year + 2)
+                        for dt in [datetime.strptime(f"{clean} {y}", "%A %B %d %Y")]
+                        if dt.strftime("%A") in date_str
                     ).replace(hour=0, minute=0, second=0, microsecond=0)
                 else:
-                    fixt = entry.css(".fixt").first()
+                    fixt = first_or_none(entry.css(".fixt"))
                     if fixt is None:
                         continue
-                    teams_text = fixt.text
+                    teams_text = desc_text(fixt)
                     home_team = teams_text.split(" vs ")[0]
                     away_team = teams_text.split(" vs ")[1]
 
-                    td = entry.css("td").first()
+                    td = first_or_none(entry.css("td"))
                     score_text = td.text[-3:] if td else ""
                     scores = [
                         Score(
                             PREDICTZ_NAME,
-                            int(score_text.split(":")[0]),
-                            int(score_text.split(":")[1]),
+                            int(score_text.split("-")[0]),
+                            int(score_text.split("-")[1]),
                         )
                     ]
 
                     try:
                         odds_els = entry.css(".odds")
                         odds = Odds(
-                            home=odds_els[0].text if len(odds_els) > 0 else None,
-                            draw=odds_els[1].text if len(odds_els) > 1 else None,
-                            away=odds_els[2].text if len(odds_els) > 2 else None,
+                            home=odds_els[0].text,
+                            draw=odds_els[1].text,
+                            away=odds_els[2].text,
                         )
                     except (AttributeError, IndexError) as exc:
                         log_event(

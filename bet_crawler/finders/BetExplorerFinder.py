@@ -21,6 +21,7 @@ from bet_framework.markets.enums import MarketKey, MarketType
 
 from ._parallel import balanced_chunks
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 logger = get_logger(__name__)
 
@@ -373,7 +374,7 @@ def _finished_score_from_page(html: str, event_id: str) -> str | None:
             if page_event_id != event_id or event_status != "EventEnded":
                 continue
 
-            score_node = sel.css("#js-score, .list-details__item__score").first()
+            score_node = first_or_none(sel.css("#js-score, .list-details__item__score"))
             score = score_node.text.strip() if score_node else ""
             return score if re.fullmatch(r"\d{1,2}:\d{1,2}", score) else None
     return None
@@ -624,7 +625,7 @@ class BetExplorerFinder(BaseMatchFinder):
         if len(teams) < 2 or not teams[0] or not teams[1]:
             raise ValueError("match page is missing home or away team")
 
-        event_node = sel.css("#eventID[data-event-id]").first()
+        event_node = first_or_none(sel.css("#eventID[data-event-id]"))
         event_id = event_node.attrib.get("data-event-id") if event_node else None
         if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9]+", event_id):
             raise ValueError("match page is missing a valid event ID")
@@ -718,7 +719,7 @@ class BetExplorerFinder(BaseMatchFinder):
 
         handicap_data: dict[str, list[tuple[float | None, float | None]]] = {k: [] for k in keys}
         for key in keys:
-            row = sel.css(f'[data-all-handicap="{key}"]').first()
+            row = first_or_none(sel.css(f'[data-all-handicap="{key}"]'))
             if row is None:
                 continue
             odd_vals = [

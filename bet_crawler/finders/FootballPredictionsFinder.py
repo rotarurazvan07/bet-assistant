@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 FOOTBALLPREDICTIONS_URL = "https://footballpredictions.com/"
 FOOTBALLPREDICTIONS_NAME = "footballpredictions"
@@ -87,7 +88,7 @@ class FootballPredictionsFinder(BaseMatchFinder):
                     away_team = teams.last().text.strip()
 
                     # --- Date and time ---
-                    time_tag = card.css("time.fp-hub-card-when").first()
+                    time_tag = first_or_none(card.css("time.fp-hub-card-when"))
                     if time_tag is None:
                         continue
                     match_date_str = time_tag.attrib.get("datetime", "")  # e.g. "2026-12-26T12:30:00+00:00"
@@ -96,10 +97,11 @@ class FootballPredictionsFinder(BaseMatchFinder):
                     )
 
                     # --- Prediction ---
-                    foot = card.css("div.fp-hub-card-foot").first()
+                    # The foot block is a following sibling of the card, not a descendant.
+                    foot = first_or_none(card.xpath("following-sibling::div[contains(@class, 'fp-hub-card-foot')][1]"))
                     prediction = None
                     if foot:
-                        m = re.search(r"Prediction:\s*(\d+)-(\d+)", foot.text)
+                        m = re.search(r"Prediction:\s*(\d+)-(\d+)", desc_text(foot))
                         if m:
                             prediction = Score(FOOTBALLPREDICTIONS_NAME, int(m.group(1)), int(m.group(2)))
 

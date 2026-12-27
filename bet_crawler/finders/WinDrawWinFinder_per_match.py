@@ -1,11 +1,11 @@
 """Match finder for windrawwin.com per-match pages (scrape-kit v0.4.0)."""
 
 import json
+import random
+import time
 from datetime import datetime
 
-from urllib.parse import urljoin
-
-from scrape_kit import browser
+from scrape_kit import browser, fetch
 from scrape_kit.errors import FetcherError
 from scrape_kit.parse import parse
 
@@ -17,6 +17,7 @@ from bet_framework.core.Match import Match, Odds, Score
 from bet_framework.markets.catalog import MARKET_BY_KEY
 
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 WINDRAWWIN_NAME = "windrawwin"
 WINDRAWWIN_URL = "https://www.windrawwin.com/predictions/"
@@ -31,14 +32,10 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
 
     def get_matches_urls(self):
         """Return windrawwin match listing URLs."""
-        with browser(solve_cloudflare=True, headless=True) as session:
-            page = session.fetch(WINDRAWWIN_URL, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
-            html_str = str(page)
-            if not html_str:
-                return []
-            sel = parse(html_str, url=WINDRAWWIN_URL)
+        page = fetch(WINDRAWWIN_URL, stealthy_headers=True)
+        sel = parse(page, url=WINDRAWWIN_URL)
 
-        widetable = sel.css("div.widetable").first()
+        widetable = first_or_none(sel.css("div.widetable"))
         if widetable is None:
             logger.info("No widetable found on WindDrawWin predictions page")
             return []
@@ -46,7 +43,7 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
         all_trs = widetable.css("tr")
         start = 0
         for i, r in enumerate(all_trs):
-            if "European Leagues" in r.text:
+            if "European Leagues" in desc_text(r):
                 start = i + 1
                 break
 
@@ -61,17 +58,11 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
         logger.info(f"Found {len(league_urls)} leagues to scrape")
         matches_urls = []
         for url in league_urls:
-            abs_url = urljoin(WINDRAWWIN_URL, url)
-            with browser(solve_cloudflare=True, headless=True) as session:
-                page = session.fetch(abs_url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
-                html_str = str(page)
-                if not html_str:
-                    continue
-                sel = parse(html_str, url=abs_url)
-
+            page = fetch(url, stealthy_headers=True)
+            sel = parse(page, url=url)
             fixtures = sel.css("div.wtfixt")
             for fixture in fixtures:
-                a = fixture.css("a").first()
+                a = first_or_none(fixture.css("a"))
                 if a is not None:
                     match_url = a.attrib.get("href")
                     if match_url:
@@ -82,7 +73,12 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
 
     def get_matches(self, urls) -> None:
         """Scrape all windrawwin match URLs and emit matches via callback."""
-        with browser(solve_cloudflare=True, headless=True) as session:
+        with browser(
+            solve_cloudflare=True,
+            interactive=True,
+            disable_resources=False,
+            headless=False,
+        ) as session:
             for url in urls:
                 html = None
                 last_error = None
@@ -94,8 +90,6 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
                         break
                     except Exception as e:
                         last_error = e
-                        import time
-                        import random
                         wait = 5 * (attempt + 1) * random.uniform(0.5, 1.5)
                         logger.warning("Retry %d/3 for %s: %s — waiting %.0fs", attempt + 1, url, e, wait)
                         time.sleep(wait)
@@ -115,7 +109,7 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
         """Parse one windrawwin match page and emit matches via callback."""
         try:
             sel = parse(html, url=url)
-            if "Voting Is Now Closed" in sel.text:
+            if "Voting Is Now Closed" in html:
                 log_event(
                     logger,
                     event="match.skipped",
@@ -128,7 +122,7 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
                 )
                 return
 
-            h1 = sel.css("h1.h1sm").first()
+            h1 = first_or_none(sel.css("h1.h1sm"))
             teams_text = h1.text.strip().split(" v ") if h1 else []
             home_team = teams_text[0].strip() if len(teams_text) > 0 else "Unknown"
             away_team = teams_text[1].strip() if len(teams_text) > 1 else "Unknown"
@@ -164,7 +158,7 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
                 )
                 return
 
-            score_div = sel.css("div.featurescore").first()
+            score_div = first_or_none(sel.css("div.featurescore"))
             if score_div is None:
                 log_event(
                     logger,
@@ -196,13 +190,13 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
 
             for header_text, attr_names in market_map.items():
                 try:
-                    div = sel.xpath(f"//div[normalize-space()='{header_text}']").first()
+                    div = first_or_none(sel.xpath(f"//div[normalize-space()='{header_text}']"))
                 except FetcherError:
                     continue
                 if div is None:
                     continue
                 try:
-                    parent = div.xpath("ancestor::div[contains(@class, 'compareoddswrapper')][1]").first()
+                    parent = first_or_none(div.xpath("ancestor::div[contains(@class, 'compareoddswrapper')][1]"))
                 except FetcherError:
                     continue
                 if parent is None:

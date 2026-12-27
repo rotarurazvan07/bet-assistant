@@ -6,13 +6,14 @@ from datetime import datetime, timedelta
 from scrape_kit import browser
 from scrape_kit.parse import parse
 
-from bet_crawler.crawler_logging import exception_event, get_logger, log_event
+from bet_crawler.crawler_logging import get_logger, log_event
 
 logger = get_logger(__name__)
 
 from bet_framework.core.Match import Match, Odds, Score
 
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+from ._parse_utils import first_or_none
 
 FOOTBALLBETTINGTIPS_URL = "https://www.footballbettingtips.org/"
 FOOTBALLBETTINGTIPS_NAME = "footballbettingtips"
@@ -41,7 +42,7 @@ class FootballBettingTipsFinder(BaseMatchFinder):
             solve_cloudflare=True,
             interactive=True,
             disable_resources=False,
-            headless=True,
+            headless=False,
         ) as session:
             for url in urls:
                 try:
@@ -75,7 +76,7 @@ class FootballBettingTipsFinder(BaseMatchFinder):
                 hour=0, minute=0, second=0, microsecond=0
             )
 
-            results_table = sel.css("table.results").first()
+            results_table = first_or_none(sel.css("table.results"))
             if results_table is None:
                 return
 
@@ -84,7 +85,7 @@ class FootballBettingTipsFinder(BaseMatchFinder):
                     if not match_html.css("a"):
                         continue
 
-                    a = match_html.css("a").first()
+                    a = first_or_none(match_html.css("a"))
                     teams_text = a.text.strip()
                     home_team_name = teams_text.split(" - ")[0]
                     away_team_name = teams_text.split(" - ")[1]

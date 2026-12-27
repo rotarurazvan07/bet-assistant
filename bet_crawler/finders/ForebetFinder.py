@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import Match, Odds, Score
 
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+from ._parse_utils import first_or_none
 
 FOREBET_URL = "https://www.forebet.com"
 FOREBET_ALL_PREDICTIONS_URL = "https://www.forebet.com/en/football-predictions"
@@ -293,30 +294,30 @@ class ForebetFinder(BaseMatchFinder):
 
         for anchor in all_anchors:
             try:
-                tnms = anchor.css("div.tnms").first()
+                tnms = first_or_none(anchor.css("div.tnms"))
                 if tnms is None:
                     continue
                 home_team = tnms.css("span.homeTeam").first().text.strip()
                 away_team = tnms.css("span.awayTeam").first().text.strip()
 
-                score_lnk = anchor.css("div.scoreLnk").first()
+                score_lnk = first_or_none(anchor.css("div.scoreLnk"))
                 if score_lnk is not None and score_lnk.text.strip() != "":
                     logger.info(f"SKIPPED [{home_team} vs {away_team}]: Match ongoing")
                     continue
 
-                date_el = anchor.css("span.date_bah").first()
+                date_el = first_or_none(anchor.css("span.date_bah"))
                 if date_el is None:
                     continue
                 match_date_str = date_el.text.strip()
                 match_date = datetime.strptime(match_date_str, "%d/%m/%Y %H:%M")
 
-                ex_sc = anchor.css("div.ex_sc").first()
+                ex_sc = first_or_none(anchor.css("div.ex_sc"))
                 score_text = ex_sc.text.strip()
                 home = float(score_text.split("-")[0])
                 away = float(score_text.split("-")[1])
                 predictions = [Score(FOREBET_NAME, home, away)]
 
-                haodd = anchor.css("div.haodd").first()
+                haodd = first_or_none(anchor.css("div.haodd"))
                 odds_tags = [o.text for o in haodd.css("span")] if haodd else []
                 odds = Odds(
                     home=float(odds_tags[0]) if len(odds_tags) > 0 and odds_tags[0] not in ("", " - ") else None,

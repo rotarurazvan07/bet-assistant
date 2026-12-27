@@ -1,20 +1,19 @@
-"""Tests for xGScoreFinder (scrape-kit v0.4.0)."""
+"""
+test_xgscore.py
+"""
 
-from datetime import datetime
+import importlib
 
-from bet_crawler.finders.xGScoreFinder import (
-    XGSCORE_NAME,
-    XGSCORE_URL,
-    xGScoreFinder,
-)
+from bet_crawler.finders.xGScoreFinder import XGSCORE_NAME, xGScoreFinder
 
 from .finder_test_helpers import (
-    make_finder,
     fake_browser,
+    load_fixture,
+    make_finder,
     relax_date_window,
 )
 
-vb = __import__("bet_crawler.finders.xGScoreFinder", fromlist=["*"])
+xg = importlib.import_module("bet_crawler.finders.xGScoreFinder")
 
 
 def _finder(**kw):
@@ -22,77 +21,68 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-_LISTING_HTML = """<html><body>
-<div class="xgs-category-forecast-fixture">
-  <a class="xgs-category-forecast-fixture_teams" href="/match/123/">Match</a>
-</div>
-<div class="xgs-category-forecast-fixture">
-  <a class="xgs-category-forecast-fixture_teams" href="/match/456/">Match 2</a>
-</div>
-</body></html>"""
-
-_MATCH_PAGE_HTML = """<html><body>
-<strong class="xgs-game-header_team-name">Home Team</strong>
-<strong class="xgs-game-header_team-name">Away Team</strong>
-<div class="xgs-game-header_datetime">December 23, 2035</div>
-<span>Correct Score: 2-1</span>
-<xgs-odds>
-  <span class="odds-cell_label">1x</span>
-  <span class="text-sm-tiny">1.50</span>
-  <span class="odds-cell_label">12</span>
-  <span class="text-sm-tiny">1.20</span>
-  <span class="odds-cell_label">x2</span>
-  <span class="text-sm-tiny">3.40</span>
-</xgs-odds>
-<xgs-odds>
-  <span class="odds-cell_label">1x</span>
-  <span class="text-sm-tiny">2.00</span>
-  <span class="odds-cell_label">12</span>
-  <span class="text-sm-tiny">1.50</span>
-  <span class="odds-cell_label">x2</span>
-  <span class="text-sm-tiny">4.00</span>
-</xgs-odds>
-</body></html>"""
-
-
-class TestxGScoreFinder:
-    def test_get_matches_urls(self, monkeypatch) -> None:
-        session_mgr = fake_browser(monkeypatch, vb, {XGSCORE_URL: _LISTING_HTML})
+class TestXGScore:
+    def test_discovery_via_browser_returns_fixture_links(self, monkeypatch) -> None:
+        fake_browser(monkeypatch, xg, {xg.XGSCORE_URL: load_fixture("xgscore", "discovery.html")})
         finder, _ = _finder()
         urls = finder.get_matches_urls()
-        assert len(urls) == 2
-        assert "https://xgscore.io/match/123/" in urls
-        assert "https://xgscore.io/match/456/" in urls
-        assert session_mgr.fetched
-        assert session_mgr.fetched[0] == XGSCORE_URL
+        assert urls == [
+            "https://xgscore.io/prediction/arsenal-chelsea",
+            "https://xgscore.io/prediction/milan-inter",
+        ]
 
-    def test_get_matches_uses_stealth_mode(self, monkeypatch) -> None:
-        from scrape_kit import ScrapeMode
-
-        calls = []
-
-        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
-            calls.append((list(urls), mode, max_concurrency))
-            for url in urls:
-                callback(url, _MATCH_PAGE_HTML)
-
-        monkeypatch.setattr(vb, "scrape", fake_scrape)
-        finder, _ = _finder(max_concurrency=1)
-        finder.get_matches(["https://xgscore.io/match/123/"])
-        assert calls
-        assert calls[0][1] == ScrapeMode.STEALTH
-
-    def test_parse_page_extracts_match(self) -> None:
+    def test_parse_page_extracts_match_and_dc_odds(self) -> None:
         finder, collector = _finder(contributes_odds=True)
-        url = "https://xgscore.io/match/123/"
-        finder._parse_page(url, _MATCH_PAGE_HTML)
+        finder._parse_page("u", load_fixture("xgscore", "match.html"))
         assert len(collector) == 1
         m = collector.first
-        assert m.home_team == "Home Team"
-        assert m.away_team == "Away Team"
-        assert m.datetime == datetime(2035, 12, 23, 0, 0, 0)
+        assert m.home_team == "Arsenal"
+        assert m.away_team == "Chelsea"
+        assert m.datetime.year == 2035
         assert m.predictions[0].source == XGSCORE_NAME
-        assert m.predictions[0].home == 2.0
-        assert m.predictions[0].away == 1.0
-        assert m.odds is not None
-        assert m.odds.dc_1x == 2.0
+        assert m.predictions[0].home == 2
+        assert m.predictions[0].away == 1
+        assert m.odds.dc_1x == 1.25
+        assert m.odds.dc_12 == 1.30
+        assert m.odds.dc_x2 == 1.45
+
+    def test_finished_match_short_circuits(self, caplog) -> None:
+        finder, collector = _finder()
+        with caplog.at_level("INFO", logger="bet_crawler.finders.xGScoreFinder"):
+            finder._parse_page("u", load_fixture("xgscore", "finished.html"))
+        assert len(collector) == 0
+        finished = [r for r in caplog.records if "Match finished" in r.getMessage()]
+        assert finished
+        assert all(r.levelname == "INFO" for r in finished)
+
+    def test_broken_page_no_crash(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("xgscore", "broken.html"))
+        assert len(collector) == 0
+
+    def test_odds_extraction_failure_returns_none(self) -> None:
+        """No xgs-odds elements -> _extract_odds_from_html returns safe default."""
+        html = load_fixture("xgscore", "match.html").replace("xgs-odds", "xgs-nope")
+        finder, collector = _finder(contributes_odds=True)
+        finder._parse_page("u", html)
+        assert len(collector) == 1
+        # Safe-default Odds object (all None) stripped? contributes_odds=True keeps it
+        assert collector.first.odds is not None
+        assert collector.first.odds.dc_1x is None
+
+    def test_week_button_missing_falls_back_to_default_view(self, monkeypatch) -> None:
+        session = fake_browser(monkeypatch, xg, {xg.XGSCORE_URL: load_fixture("xgscore", "discovery.html")})
+        session.execute_script = lambda script: False
+        monkeypatch.setattr(xg.time, "sleep", lambda *_a, **_k: None)
+        finder, _ = _finder()
+        urls = finder.get_matches_urls()
+        assert urls == [
+            "https://xgscore.io/prediction/arsenal-chelsea",
+            "https://xgscore.io/prediction/milan-inter",
+        ]
+
+    def test_empty_html_returns_list_not_none(self, monkeypatch) -> None:
+        fake_browser(monkeypatch, xg, {xg.XGSCORE_URL: ""})
+        monkeypatch.setattr(xg.time, "sleep", lambda *_a, **_k: None)
+        finder, _ = _finder()
+        assert finder.get_matches_urls() == []

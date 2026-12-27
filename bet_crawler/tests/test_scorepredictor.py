@@ -1,19 +1,15 @@
-"""Tests for ScorePredictorFinder (scrape-kit v0.4.0)."""
+"""
+test_scorepredictor.py
+"""
 
-from bet_crawler.finders.ScorePredictorFinder import (
-    SCOREPREDICTOR_NAME,
-    TOP_LEAGUES,
-    ScorePredictorFinder,
-)
+import importlib
+from datetime import datetime
 
-from .finder_test_helpers import (
-    make_finder,
-    patch_fetch,
-    patch_scrape,
-    relax_date_window,
-)
+from bet_crawler.finders.ScorePredictorFinder import SCOREPREDICTOR_NAME, ScorePredictorFinder
 
-vb = __import__("bet_crawler.finders.ScorePredictorFinder", fromlist=["*"])
+from .finder_test_helpers import load_fixture, make_finder, patch_fetch, relax_date_window
+
+sp = importlib.import_module("bet_crawler.finders.ScorePredictorFinder")
 
 
 def _finder(**kw):
@@ -21,56 +17,57 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-_MATCH_PAGE_HTML = """<html><body>
-<table class="table_dark">
-  <tr><th>Date</th><th>Home</th><th>Score</th><th>Away Score</th><th>Away</th></tr>
-  <tr>
-    <td>23.12</td><td>Home Team</td><td>2</td><td>1</td><td>Away Team</td>
-  </tr>
-</table>
-</body></html>"""
-
-
-class TestScorePredictorFinder:
-    def test_top_leagues_keys_are_urls(self) -> None:
-        assert all("scorepredictor.net" in url for url in TOP_LEAGUES)
-
-    def test_get_matches_urls_top_leagues(self) -> None:
+class TestScorePredictor:
+    def test_top_leagues_static_urls(self) -> None:
         finder, _ = _finder(top_leagues_only=True)
         urls = finder.get_matches_urls()
-        assert urls == list(TOP_LEAGUES.keys())
+        assert len(urls) == len(sp.TOP_LEAGUES)
+        assert all(u.startswith("https://scorepredictor.net/") for u in urls)
 
-    def test_get_matches_uses_fast_mode(self, monkeypatch) -> None:
-        from scrape_kit import ScrapeMode
+    def test_non_top_leagues_fetches_categories(self, monkeypatch) -> None:
+        hub = '<html><body><div class="block_categories"><a href="index.php?section=football&season=England">E</a><a href="#">skip</a></div></body></html>'
+        patch_fetch(monkeypatch, sp, {sp.SCOREPREDICTOR_URL + "index.php?section=football": hub})
+        finder, _ = _finder(top_leagues_only=False)
+        urls = finder.get_matches_urls()
+        assert urls == [sp.SCOREPREDICTOR_URL + "index.php?section=football&season=England"]
 
-        calls = []
-
-        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
-            calls.append((list(urls), mode, max_concurrency))
-
-        monkeypatch.setattr(vb, "scrape", fake_scrape)
-        finder, _ = _finder(max_concurrency=3)
-        finder.get_matches(["https://scorepredictor.net/x"])
-        assert calls
-        assert calls[0][1] == ScrapeMode.FAST
-        assert calls[0][2] == 3
-
-    def test_parse_page_extracts_match(self) -> None:
+    def test_parse_page_extracts_rows(self) -> None:
         finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        finder._parse_page(url, _MATCH_PAGE_HTML)
-        assert len(collector) == 1
+        url = next(iter(sp.TOP_LEAGUES))
+        finder._parse_page(url, load_fixture("scorepredictor", "league.html"))
+        assert len(collector) == 2  # U19-row has invalid scores -> skipped; rows 1+3 added
         m = collector.first
-        assert m.home_team == "Home Team"
-        assert m.away_team == "Away Team"
+        assert m.home_team == "Arsenal"
+        assert m.away_team == "Chelsea"
         assert m.predictions[0].source == SCOREPREDICTOR_NAME
-        assert m.predictions[0].home == 2.0
-        assert m.predictions[0].away == 1.0
-        assert m.odds is None
+        assert m.predictions[0].home == 2
+        assert m.predictions[0].away == 1
+        assert m.league is not None  # top_leagues_only + url in map
 
-    def test_parse_page_invalid_score_skipped(self) -> None:
+    def test_invalid_score_row_skipped_not_fatal(self, caplog) -> None:
         finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        html = _MATCH_PAGE_HTML.replace("<td>2</td><td>1</td>", "<td>X</td><td>Y</td>")
-        finder._parse_page(url, html)
+        finder._parse_page("u", load_fixture("scorepredictor", "league.html"))
+        names = [m.home_team for m in collector.matches]
+        assert "Youth U19 XI" not in names  # digit-gate fired before skip patterns
+
+    def test_year_inference_uses_current_year(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("scorepredictor", "league.html"))
+        assert collector.first.datetime.year == datetime.now().year
+        assert collector.first.datetime.month == 6
+        assert collector.first.datetime.day == 16
+
+    def test_no_matches_guard(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("scorepredictor", "broken.html"))
         assert len(collector) == 0
+
+    def test_broken_structure_no_crash(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", "<html><body><p>nothing</p></body></html>")
+        assert len(collector) == 0
+
+    def test_odds_none_for_non_odds_finder(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("scorepredictor", "league.html"))
+        assert all(m.odds is None for m in collector.matches)

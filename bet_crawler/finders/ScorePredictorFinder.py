@@ -13,6 +13,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 SCOREPREDICTOR_URL = "https://scorepredictor.net/"
 SCOREPREDICTOR_NAME = "scorepredictor"
@@ -61,7 +62,7 @@ class ScorePredictorFinder(BaseMatchFinder):
             html = fetch(SCOREPREDICTOR_URL + "index.php?section=football")
             sel = parse(html, url=SCOREPREDICTOR_URL)
 
-            block = sel.css(".block_categories").first()
+            block = first_or_none(sel.css(".block_categories"))
             if block is None:
                 log_event(
                     logger,
@@ -110,7 +111,7 @@ class ScorePredictorFinder(BaseMatchFinder):
                 logger.info(f"No matches in {url}")
                 return
 
-            table = sel.css(".table_dark").first()
+            table = first_or_none(sel.css(".table_dark"))
             if table is None:
                 return
 

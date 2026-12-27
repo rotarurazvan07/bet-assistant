@@ -14,6 +14,7 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import Match, Score
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 WHOSCORED_URL = "https://www.whoscored.com/"
 WHOSCORED_NAME = "whoscored"
@@ -32,7 +33,7 @@ class WhoScoredFinder(BaseMatchFinder):
             page = session.fetch(WHOSCORED_URL + "previews")
             sel = parse(page, url=WHOSCORED_URL + "previews")
 
-        table = sel.css("table.grid").first()
+        table = first_or_none(sel.css("table.grid"))
         if table is None:
             logger.info("No grid table found on WhoScored previews page")
             return []
@@ -52,18 +53,11 @@ class WhoScoredFinder(BaseMatchFinder):
     def _parse_page(self, url, html) -> None:
         """Parse one whoscored page (UTC datetimes) and emit matches."""
         try:
-            sel = parse(html, url=url)
-
-            # Look for the embedded JSON config that WhoScored now uses
-            match_json_str = None
-            for script in sel.css('script[type="application/json"], script[type="application/javascript"]'):
-                raw = script.text
-                if raw and "matchHeaderJson" in raw:
-                    m = re.search(r"matchHeaderJson: JSON\.parse\('(.*?)'\),", raw)
-                    if m:
-                        match_json_str = m.group(1)
-                        break
-            if not match_json_str:
+            # Look for the embedded JSON config that WhoScored now uses.
+            # The regex runs on the raw HTML, as the JSON payload is bare page
+            # text rather than a dedicated script element.
+            match_json = re.search(r"matchHeaderJson: JSON\.parse\('(.*?)'\),", html)
+            if not match_json:
                 log_event(
                     logger,
                     event="match.skipped",
@@ -76,20 +70,18 @@ class WhoScoredFinder(BaseMatchFinder):
                 )
                 return
 
-            # The captured string is JSON-encoded (double-quoted), so json.loads works directly.
-            # Unescape any remaining escape sequences from the HTML context.
-            raw = match_json_str.replace("\\'", "'")
-            data = json.loads(raw)
+            data = json.loads(match_json.group(1))
             home_team = data.get("HomeTeamName")
             away_team = data.get("AwayTeamName")
 
             # StartTimeUtc format: /Date(1772290800000)/
-            ts_str = str(data.get("StartTimeUtc", "")).strip("/Date()")
+            ts_str = data.get("StartTimeUtc", "").strip("/Date()")
             ts = int(ts_str) / 1000
             match_datetime = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
 
-            # Extract score predictions from DOM
-            score_container = sel.css("div#preview-prediction").first()
+            # 2. Extract score predictions from DOM
+            sel = parse(html, url=url)
+            score_container = first_or_none(sel.css("div#preview-prediction"))
             if score_container is None:
                 log_event(
                     logger,
@@ -125,13 +117,11 @@ class WhoScoredFinder(BaseMatchFinder):
                     )
                 ]
             except Exception as e:
-                log_event(
+                exception_event(
                     logger,
-                    event="match.skipped",
-                    outcome="error",
-                    reason_code="score_conversion_failed",
-                    level=40,
-                    message=f"Skipping WhoScored match with invalid score values at {url}: {e}",
+                    event="match.parse.failed",
+                    reason_code="match_object_creation_failed",
+                    message=f"Skipping malformed WhoScored match at {url}: {e}",
                     source_key="whoscored",
                     url=url,
                 )
@@ -141,7 +131,7 @@ class WhoScoredFinder(BaseMatchFinder):
                 Match(
                     home_team,
                     away_team,
-                    match_datetime,
+                    match_datetime.replace(hour=0, minute=0, second=0, microsecond=0),
                     scores,
                     None,
                 )

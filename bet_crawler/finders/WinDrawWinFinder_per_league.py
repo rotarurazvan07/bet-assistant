@@ -14,6 +14,7 @@ from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
 
 WINDRAWWIN_NAME = "windrawwin"
 WINDRAWWIN_URL = "https://www.windrawwin.com/predictions/"
@@ -66,7 +67,7 @@ class WinDrawWinFinder_per_league(BaseMatchFinder):
         page = fetch(WINDRAWWIN_URL, stealthy_headers=True)
         sel = parse(page, url=WINDRAWWIN_URL)
 
-        widetable = sel.css("div.widetable").first()
+        widetable = first_or_none(sel.css("div.widetable"))
         if widetable is None:
             logger.info("No widetable found on WindDrawWin predictions page")
             return []
@@ -74,7 +75,7 @@ class WinDrawWinFinder_per_league(BaseMatchFinder):
         all_trs = widetable.css("tr")
         start = 0
         for i, r in enumerate(all_trs):
-            if "European Leagues" in r.text:
+            if "European Leagues" in desc_text(r):
                 start = i + 1
                 break
 
@@ -114,83 +115,56 @@ class WinDrawWinFinder_per_league(BaseMatchFinder):
         try:
             sel = parse(html, url=url)
 
-            matches_div = sel.css("div.wdwtablest.mb30").first()
+            matches_div = first_or_none(sel.css("div.wdwtablest.mb30"))
             if matches_div is None:
                 logger.info(f"SKIPPED [{url}]: No matches")
                 return
 
             current_date = None
-            children = matches_div.css("*")
-            # Skip the first two wrapper divs
-            for match_div in children[2:]:
+            # Direct children of the container, skipping the first two <b> placeholders
+            # (mirrors BeautifulSoup's ``matches_div.contents[2:]``).
+            for match_div in matches_div.xpath("./*")[2:]:
                 try:
                     classes = match_div.attrib.get("class", "")
                     if "wttrdt" in classes.split():
-                        date_str = re.sub(r"(?<=\d)(st|nd|rd|th)", "", match_div.text)
+                        date_str = re.sub(r"(?<=\d)(st|nd|rd|th)", "", desc_text(match_div))
                         date_str = date_str.replace("Today, ", "").replace("Tomorrow, ", "")
-                        # "Monday, 23 December 2035" -> parse manually (locale-safe)
-                        clean = date_str.replace(",", "").strip()
-                        parts = clean.split()
-                        _MONTHS = {
-                            "January": 1, "February": 2, "March": 3, "April": 4,
-                            "May": 5, "June": 6, "July": 7, "August": 8,
-                            "September": 9, "October": 10, "November": 11, "December": 12,
-                        }
-                        current_date = datetime(
-                            int(parts[3]), _MONTHS[parts[2]], int(parts[1])
-                        ).replace(hour=0, minute=0, second=0, microsecond=0)
+                        current_date = datetime.strptime(date_str, "%A, %B %d, %Y").replace(
+                            hour=0, minute=0, second=0, microsecond=0
+                        )
                         continue
 
-                    inner = match_div.css("div")
-                    # Find divs whose text is exactly two capitalized words (team names),
-                    # keeping only the first occurrence of each unique text to avoid
-                    # counting nested divs twice.
-                    seen_texts = set()
-                    team_divs = []
-                    for div in inner:
-                        t = div.text.strip()
-                        if re.match(r"^[A-Z][a-z]+ [A-Z][a-z]+$", t) and t not in seen_texts:
-                            seen_texts.add(t)
-                            team_divs.append(div)
-                    if len(team_divs) < 2:
+                    inner = match_div.xpath("./*")[:-1]
+                    if len(inner) < 3:
                         continue
-                    home_team = team_divs[0].text.strip()
-                    away_team = team_divs[1].text.strip()
+                    # Teams were nested one level further: inner[0].find("div").get_text()
+                    home_team = desc_text(first_or_none(inner[0].css("div")))
+                    away_team = desc_text(first_or_none(inner[1].css("div")))
 
-                    # Find the score div (contains \d+-\d+ pattern)
-                    score_text = ""
-                    for div in inner:
-                        t = div.text.strip()
-                        if re.match(r"^\d+[-:]\d+$", t):
-                            score_text = t
-                            break
+                    score_text = desc_text(inner[-1])
                     home = float(score_text.split("-")[0])
                     away = float(score_text.split("-")[1])
                     predictions = [Score(WINDRAWWIN_NAME, home, away)]
 
-                    # Extract odds from span elements inside market divs
-                    odds = None
-                    mo_tag = match_div.css("div.wtmo").first()
-                    if mo_tag is not None:
-                        mo_spans = mo_tag.css("span")
-                        if len(mo_spans) >= 4:
-                            odds = Odds(
-                                home=mo_spans[1].text.strip(),
-                                draw=mo_spans[2].text.strip(),
-                                away=mo_spans[3].text.strip(),
-                            )
-                    ou_tag = match_div.css("div.wtou").first()
-                    if ou_tag is not None:
-                        ou_spans = ou_tag.css("span")
-                        if len(ou_spans) >= 4 and odds is not None:
-                            odds.over_25 = ou_spans[1].text.strip()
-                            odds.under_25 = ou_spans[2].text.strip()
-                    bt_tag = match_div.css("div.wtbt").first()
-                    if bt_tag is not None:
-                        bt_spans = bt_tag.css("span")
-                        if len(bt_spans) >= 4 and odds is not None:
-                            odds.btts_yes = bt_spans[1].text.strip()
-                            odds.btts_no = bt_spans[2].text.strip()
+                    mo_tag = first_or_none(match_div.css("div.wtmo"))
+                    ou_tag = first_or_none(match_div.css("div.wtou"))
+                    bt_tag = first_or_none(match_div.css("div.wtbt"))
+
+                    def _child_text(tag, idx):
+                        if tag is None:
+                            return None
+                        kids = tag.xpath("./*")
+                        return kids[idx].text.strip() if idx < len(kids) else None
+
+                    odds = Odds(
+                        home=_child_text(mo_tag, 1) if mo_tag else None,
+                        draw=_child_text(mo_tag, 2) if mo_tag else None,
+                        away=_child_text(mo_tag, 3) if mo_tag else None,
+                        over_25=_child_text(ou_tag, 1) if ou_tag else None,
+                        under_25=_child_text(ou_tag, 2) if ou_tag else None,
+                        btts_yes=_child_text(bt_tag, 1) if bt_tag else None,
+                        btts_no=_child_text(bt_tag, 2) if bt_tag else None,
+                    )
 
                     league = TOP_LEAGUES.get(url) if self.top_leagues_only and url in TOP_LEAGUES else None
                     self.add_match(

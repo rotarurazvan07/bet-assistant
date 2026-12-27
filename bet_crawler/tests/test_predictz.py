@@ -1,19 +1,22 @@
-"""Tests for PredictzFinder (scrape-kit v0.4.0)."""
+"""
 
-from bet_crawler.finders.PredictzFinder import (
-    PREDICTZ_NAME,
-    TOP_LEAGUES,
-    PredictzFinder,
-)
+Fixture uses TODAY+1 dates;
+regenerate fixtures if the committed file ages past ~1 year.
+"""
+
+import datetime as dtmod
+import importlib
+
+from bet_crawler.finders.PredictzFinder import PREDICTZ_NAME, PredictzFinder
 
 from .finder_test_helpers import (
+    load_fixture,
     make_finder,
     patch_fetch,
-    patch_scrape,
     relax_date_window,
 )
 
-vb = __import__("bet_crawler.finders.PredictzFinder", fromlist=["*"])
+pz = importlib.import_module("bet_crawler.finders.PredictzFinder")
 
 
 def _finder(**kw):
@@ -21,59 +24,99 @@ def _finder(**kw):
     return relax_date_window(finder), collector
 
 
-_MATCH_PAGE_HTML = """<html><body>
-<div class="pzcnth">
-  <h2>Monday, 23 December 2035</h2>
-</div>
-<div class="pzcnth">
-  <span class="fixt">Home Team vs Away Team</span>
-  <td>1:0</td>
-  <span class="odds">1.50</span>
-  <span class="odds">3.20</span>
-  <span class="odds">4.10</span>
-</div>
-</body></html>"""
-
-
-class TestPredictzFinder:
-    def test_top_leagues_keys_are_urls(self) -> None:
-        assert all("predictz.com" in url for url in TOP_LEAGUES)
-
-    def test_get_matches_urls_top_leagues(self) -> None:
+class TestPredictz:
+    def test_top_leagues_urls(self) -> None:
         finder, _ = _finder(top_leagues_only=True)
-        urls = finder.get_matches_urls()
-        assert urls == list(TOP_LEAGUES.keys())
+        assert finder.get_matches_urls() == list(pz.TOP_LEAGUES.keys())
 
-    def test_get_matches_uses_fast_mode(self, monkeypatch) -> None:
-        from scrape_kit import ScrapeMode, FetcherError
+    def test_non_top_optgroup_branch(self, monkeypatch) -> None:
+        hub = '<html><body><div class="dd nav-select"><optgroup><option value="a"/></optgroup><optgroup><option value="b"/></optgroup><optgroup><option value="x"/></optgroup><optgroup><option value="y"/></optgroup><optgroup><option value="z"/></optgroup></div></body></html>'
+        patch_fetch(monkeypatch, pz, {pz.PREDICTZ_URL: hub})
+        finder, _ = _finder(top_leagues_only=False)
+        urls = finder.get_matches_urls()
+        assert urls == ["y", "z"]  # optgroups [3:] -> last two of five
+
+    def test_parse_page_extracts_rows_with_odds(self) -> None:
+        finder, collector = _finder(contributes_odds=True)
+        url = next(iter(pz.TOP_LEAGUES))
+        finder._parse_page(url, load_fixture("predictz", "league.html"))
+        assert len(collector) == 1
+        m = collector.first
+        assert m.home_team == "Arsenal"
+        assert m.away_team == "Chelsea"
+        assert m.predictions[0].source == PREDICTZ_NAME
+        assert m.predictions[0].home == 2
+        assert m.predictions[0].away == 1
+        assert m.odds.home == 1.9
+        assert m.odds.draw == 3.5
+        assert m.odds.away == 4.2
+
+    def test_closest_year_resolution(self, monkeypatch) -> None:
+        # Date-independent pin: the fixture h2 carries a
+        # fixed weekday+date ('Friday, September 25'). Originally expected was
+        # TODAY+1 — which broke at midnight (fixture static, expected moving).
+        # Freeze the finder's clock (datetime.now) to a date BEFORE the fixture
+        # date so closest-year resolution is deterministic: Sep 25 2026 (Friday).
+        frozen = dtmod.datetime(2026, 9, 10, 12, 0, 0)
+
+        class _FrozenDatetime(dtmod.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen
+
+        import bet_crawler.finders.PredictzFinder as _  # noqa: F401 — ensure module loaded
+
+        monkeypatch.setattr(pz, "datetime", _FrozenDatetime)
+
+        finder, collector = _finder()
+        url = next(iter(pz.TOP_LEAGUES))
+        finder._parse_page(url, load_fixture("predictz", "league.html"))
+        assert collector.first.datetime.date() == dtmod.date(2026, 9, 25)
+
+    def test_no_matches_guard(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", load_fixture("predictz", "broken.html"))
+        assert len(collector) == 0
+
+    def test_missing_odds_fall_back_to_none(self) -> None:
+        html = load_fixture("predictz", "league.html").replace('class="odds"', 'class="oddsx"')
+        finder, collector = _finder(contributes_odds=True)
+        url = next(iter(pz.TOP_LEAGUES))
+        finder._parse_page(url, html)
+        assert len(collector) == 1
+        assert collector.first.odds is None
+
+    def test_broken_structure_no_crash(self) -> None:
+        finder, collector = _finder()
+        finder._parse_page("u", "<html><body><p>nothing</p></body></html>")
+        assert len(collector) == 0
+
+    def test_fast_403_retries_stealth_and_does_not_raise(self, monkeypatch) -> None:
+        from scrape_kit import FetcherError, ScrapeMode
 
         calls = []
 
-        def fake_scrape(urls, callback, mode=None, max_concurrency=None, **kwargs) -> None:
-            calls.append((list(urls), mode, max_concurrency))
+        def fake_scrape(urls, callback, mode=ScrapeMode.FAST, max_concurrency=1) -> None:
+            calls.append((list(urls), mode))
+            if mode == ScrapeMode.FAST:
+                callback(urls[0], "<html><body></body></html>")
+                raise FetcherError("Fast scrape had 1 failures. Sample: 403", url=urls[-1])
             for url in urls:
-                callback(url, _MATCH_PAGE_HTML)
+                callback(url, "<html><body></body></html>")
 
-        monkeypatch.setattr(vb, "scrape", fake_scrape)
-        finder, _ = _finder(max_concurrency=1)
-        finder.get_matches(["https://www.predictz.com/x"])
-        assert calls
+        monkeypatch.setattr(pz, "scrape", fake_scrape)
+        finder, _ = _finder()
+        finder.get_matches(["https://ok/", "https://403/"])
         assert calls[0][1] == ScrapeMode.FAST
+        assert calls[1][0] == ["https://403/"]
+        assert calls[1][1] == ScrapeMode.STEALTH
 
-    def test_parse_page_extracts_match(self) -> None:
-        finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        finder._parse_page(url, _MATCH_PAGE_HTML)
-        assert len(collector) == 1
-        m = collector.first
-        assert m.home_team == "Home Team"
-        assert m.away_team == "Away Team"
-        assert m.predictions[0].source == PREDICTZ_NAME
-        assert m.predictions[0].home == 1.0
-        assert m.predictions[0].away == 0.0
+    def test_fast_and_stealth_403_still_no_raise(self, monkeypatch) -> None:
+        from scrape_kit import FetcherError, ScrapeMode
 
-    def test_parse_page_games_in_play_skipped(self) -> None:
-        finder, collector = _finder()
-        url = list(TOP_LEAGUES.keys())[0]
-        finder._parse_page(url, "This could be due to games currently in play")
-        assert len(collector) == 0
+        def fake_scrape(urls, callback, mode=ScrapeMode.FAST, max_concurrency=1) -> None:
+            raise FetcherError("Fast scrape had 1 failures", url=urls[0])
+
+        monkeypatch.setattr(pz, "scrape", fake_scrape)
+        finder, _ = _finder()
+        finder.get_matches(["https://403/"])

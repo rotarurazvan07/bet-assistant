@@ -8,8 +8,6 @@ from bet_crawler.finders.FootballSuperTipsFinder import (
 
 from .finder_test_helpers import (
     make_finder,
-    patch_fetch,
-    patch_scrape,
     relax_date_window,
 )
 

@@ -7,13 +7,14 @@ from scrape_kit import fetch
 from scrape_kit.errors import FetcherError
 from scrape_kit.parse import parse
 
-from bet_crawler.crawler_logging import exception_event, get_logger, log_event
+from bet_crawler.crawler_logging import get_logger, log_event
 
 logger = get_logger(__name__)
 
 from bet_framework.core.Match import *
 
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import first_or_none
 
 EAGLEPREDICT_URL = "https://eaglepredict.com/predictions/correct-score/"
 EAGLEPREDICT_NAME = "eaglepredict"
@@ -42,10 +43,10 @@ class EaglePredictFinder(BaseMatchFinder):
         seen = set()
         current_date = None
 
-        # Find all date headings and score elements in document order.
-        # We iterate over every element and check its text for date/score patterns.
-        all_els = sel.xpath("//*")
-        for el in all_els:
+        # Walk leaf text nodes in document order (mirrors BeautifulSoup's
+        # NavigableString iteration): date headings and correct-score labels
+        # are always direct text leaves.
+        for el in sel.css("*"):
             text = el.text.strip()
             if not text:
                 continue
@@ -56,8 +57,12 @@ class EaglePredictFinder(BaseMatchFinder):
                 current_date = date_info
                 continue
 
-            # Check for score: "Correct Score: X-Y"
-            score_match = re.search(r"Correct Score:\s*(\d+)\s*-\s*(\d+)", text)
+            # Only consider text containing the Correct Score label; other
+            # leaf text is ignored (no log noise).
+            if "Correct Score:" not in text:
+                continue
+
+            score_match = re.search(r"(\d+)\s*-\s*(\d+)", text)
             if not score_match:
                 log_event(
                     logger,
@@ -67,7 +72,6 @@ class EaglePredictFinder(BaseMatchFinder):
                     level=30,
                     message="Skipping EaglePredict candidate: correct score could not be parsed",
                     candidate=text,
-                    source_key=EAGLEPREDICT_NAME,
                 )
                 continue
 
@@ -80,7 +84,7 @@ class EaglePredictFinder(BaseMatchFinder):
         current = score_el
         for _ in range(10):
             try:
-                parent = current.xpath("..").first()
+                parent = first_or_none(current.xpath(".."))
             except FetcherError:
                 break
             if parent is None:

@@ -51,7 +51,7 @@ def test_eaglepredict_candidate_drops_are_warning_events(tmp_path, monkeypatch) 
         assert events
         assert events[0]["severity"] == "WARNING"
         assert events[0]["reason_code"] == "score_not_found"
-        assert events[0]["source_key"] == "eaglepredict"
+        assert events[0]["source_key"] == "eagle_predict"
         assert events[0]["candidate"] == "Correct Score: unavailable"
     finally:
         disable_event_logging()
