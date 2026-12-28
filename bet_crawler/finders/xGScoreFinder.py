@@ -8,14 +8,12 @@ from scrape_kit import ScrapeMode, browser, scrape
 from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import get_logger, log_event
-
-logger = get_logger(__name__)
-
 from bet_framework.core.Match import Match, Odds, Score
 from bet_framework.markets.enums import MarketKey
-
-from ._parse_utils import desc_text, first_or_none
 from .BaseMatchFinder import BaseMatchFinder
+from ._parse_utils import desc_text, first_or_none
+
+logger = get_logger(__name__)
 
 XGSCORE_URL = "https://xgscore.io/predictions/correct-score"
 XGSCORE_NAME = "xgscore"
