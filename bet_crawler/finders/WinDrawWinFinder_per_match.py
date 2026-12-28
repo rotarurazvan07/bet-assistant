@@ -10,14 +10,12 @@ from scrape_kit.errors import FetcherError
 from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
-
-logger = get_logger(__name__)
-
 from bet_framework.core.Match import Match, Odds, Score
-from bet_framework.markets.catalog import MARKET_BY_KEY
-
+from bet_framework.markets.enums import MarketKey
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
+
+logger = get_logger(__name__)
 
 WINDRAWWIN_NAME = "windrawwin"
 WINDRAWWIN_URL = "https://www.windrawwin.com/predictions/"
@@ -177,13 +175,13 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
             predictions = [Score(WINDRAWWIN_NAME, home_score, away_score)]
 
             market_map = {
-                "MATCH WINNER": ["home", "draw", "away"],
+                "MATCH WINNER": [MarketKey.HOME.value, MarketKey.DRAW.value, MarketKey.AWAY.value],
                 "BOTH TEAMS TO SCORE": [
-                    MARKET_BY_KEY["btts_yes"].key,
-                    MARKET_BY_KEY["btts_no"].key,
+                    MarketKey.BTTS_YES.value,
+                    MarketKey.BTTS_NO.value,
                 ],
-                "OVER/UNDER 2.5 GOALS": ["over_25", "under_25"],
-                "OVER/UNDER 1.5 GOALS": ["over_15", "under_15"],
+                "OVER/UNDER 2.5 GOALS": [MarketKey.OVER_25.value, MarketKey.UNDER_25.value],
+                "OVER/UNDER 1.5 GOALS": [MarketKey.OVER_15.value, MarketKey.UNDER_15.value],
             }
 
             odds_data = {}

@@ -422,8 +422,8 @@ class OddsPortalFinder(BaseMatchFinder):
                     home_team, away_team, match_date = identity
 
                     odds_1, odds_X, odds_2 = self._scrape_tab_1x2(session, thread_name)
-                    odds_btts_yes, odds_btts_no = self._scrape_tab_btts(session, thread_name)
-                    odds_dc_1x, odds_dc_12, odds_dc_x2 = self._scrape_tab_dc(session, thread_name)
+                    btts_yes_odds, btts_no_odds = self._scrape_tab_btts(session, thread_name)
+                    dc_1x_odds, dc_12_odds, dc_x2_odds = self._scrape_tab_dc(session, thread_name)
                     ou = self._scrape_tab_ou(session, thread_name)
 
                     odds = Odds(
@@ -440,11 +440,11 @@ class OddsPortalFinder(BaseMatchFinder):
                         under_35=ou[7],
                         over_45=ou[8],
                         under_45=ou[9],
-                        btts_yes=odds_btts_yes,
-                        btts_no=odds_btts_no,
-                        dc_1x=odds_dc_1x,
-                        dc_12=odds_dc_12,
-                        dc_x2=odds_dc_x2,
+                        btts_yes=btts_yes_odds,
+                        btts_no=btts_no_odds,
+                        dc_1x=dc_1x_odds,
+                        dc_12=dc_12_odds,
+                        dc_x2=dc_x2_odds,
                     )
 
                     logger.info("[%s] %s", thread_name, odds)
@@ -826,27 +826,27 @@ class OddsPortalFinder(BaseMatchFinder):
 
     def _scrape_tab_btts(self, session, thread_name: str):
         """Scrape the BTTS tab; returns (yes, no) odds averaged across bookmakers."""
-        odds_btts_yes = odds_btts_no = None
+        btts_yes_odds = btts_no_odds = None
         try:
             logger.info("[%s] Extracting BTTS odds", thread_name)
             cells = self._average_bookmaker_odds(self._click_tab(session, "Both Teams to Score", ("Yes", "No")), 2)
             if len(cells) >= 2:
-                odds_btts_yes, odds_btts_no = cells[0], cells[1]
+                btts_yes_odds, btts_no_odds = cells[0], cells[1]
         except Exception as e:
             logger.warning("[%s] Failed to scrape BTTS odds: %s", thread_name, e)
-        return odds_btts_yes, odds_btts_no
+        return btts_yes_odds, btts_no_odds
 
     def _scrape_tab_dc(self, session, thread_name: str):
         """Scrape the Double Chance tab; returns (1x, 12, x2) odds averaged across bookmakers."""
-        odds_dc_1x = odds_dc_12 = odds_dc_x2 = None
+        dc_1x_odds = dc_12_odds = dc_x2_odds = None
         try:
             logger.info("[%s] Extracting DC odds", thread_name)
             cells = self._average_bookmaker_odds(self._click_tab(session, "Double Chance", ("1X", "12", "X2")), 3)
             if len(cells) >= 3:
-                odds_dc_1x, odds_dc_12, odds_dc_x2 = cells[0], cells[1], cells[2]
+                dc_1x_odds, dc_12_odds, dc_x2_odds = cells[0], cells[1], cells[2]
         except Exception as e:
             logger.warning("[%s] Failed to scrape DC odds: %s", thread_name, e)
-        return odds_dc_1x, odds_dc_12, odds_dc_x2
+        return dc_1x_odds, dc_12_odds, dc_x2_odds
 
     def _scrape_tab_ou(self, session, thread_name: str):
         """Scrape the Over/Under tab; returns the 10 O/U odds averaged across bookmakers per handicap."""

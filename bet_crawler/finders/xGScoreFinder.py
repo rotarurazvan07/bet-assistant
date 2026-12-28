@@ -13,6 +13,7 @@ from bet_crawler.crawler_logging import get_logger, log_event
 logger = get_logger(__name__)
 
 from bet_framework.core.Match import Match, Odds, Score
+from bet_framework.markets.enums import MarketKey
 
 from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
@@ -227,7 +228,11 @@ class xGScoreFinder(BaseMatchFinder):
         """Regex helper that returns a dictionary mapped to field names."""
         element_str = element.get()
 
-        labels = {"1x": "dc_1x", "12": "dc_12", "x2": "dc_x2"}
+        labels = {
+            "1x": MarketKey.DC_1X.value,
+            "12": MarketKey.DC_12.value,
+            "x2": MarketKey.DC_X2.value,
+        }
         found_data = {}
 
         for label, field_name in labels.items():
