@@ -14,8 +14,8 @@ from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 from bet_framework.core.Match import Match, Odds
 
 from ._parallel import balanced_chunks
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 logger = get_logger(__name__)
 
@@ -791,11 +791,7 @@ class OddsPortalFinder(BaseMatchFinder):
             name = desc_text(row)
             for prefix in buckets:
                 if prefix in name:
-                    decimals = [
-                        desc_text(td)
-                        for td in row.css("td")
-                        if _DECIMAL.match(desc_text(td))
-                    ]
+                    decimals = [desc_text(td) for td in row.css("td") if _DECIMAL.match(desc_text(td))]
                     if len(decimals) >= 2:
                         handicap_rows[prefix].append((float(decimals[0]), float(decimals[1])))
 

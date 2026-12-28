@@ -10,8 +10,9 @@ from scrape_kit.parse import parse
 from bet_crawler.crawler_logging import get_logger, log_event
 from bet_framework.core.Match import Match, Odds, Score
 from bet_framework.markets.enums import MarketKey
-from .BaseMatchFinder import BaseMatchFinder
+
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 logger = get_logger(__name__)
 
