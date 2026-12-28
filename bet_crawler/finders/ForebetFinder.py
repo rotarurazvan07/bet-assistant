@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import Match, Odds, Score
 
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 FOREBET_URL = "https://www.forebet.com"
 FOREBET_ALL_PREDICTIONS_URL = "https://www.forebet.com/en/football-predictions"
@@ -288,7 +288,7 @@ class ForebetFinder(BaseMatchFinder):
         body_main = body_main_els.first()
         all_anchors = body_main.css("div.rcnt")
         if not all_anchors:
-            logger.info(f"Found 0 matches to scan")
+            logger.info("Found 0 matches to scan")
             return
         logger.info(f"Found {len(all_anchors)} matches to scan")
 

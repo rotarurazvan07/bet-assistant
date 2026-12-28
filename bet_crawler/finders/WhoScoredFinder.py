@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from scrape_kit import browser, ScrapeMode, scrape
+from scrape_kit import ScrapeMode, browser, scrape
 from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 
 from bet_framework.core.Match import Match, Score
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 WHOSCORED_URL = "https://www.whoscored.com/"
 WHOSCORED_NAME = "whoscored"

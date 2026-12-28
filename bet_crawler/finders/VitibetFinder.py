@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 VITIBET_URL = "https://www.vitibet.com/index.php?clanek=quicktips&sekce=fotbal&lang=en"
 VITIBET_NAME = "vitibet"
@@ -145,9 +145,7 @@ class VitibetFinder(BaseMatchFinder):
                     # match link (a sibling, not a descendant).
                     date_str = None
                     date_div = first_or_none(
-                        match_link.xpath(
-                            "preceding-sibling::div[contains(@style, 'background: linear-gradient')][1]"
-                        )
+                        match_link.xpath("preceding-sibling::div[contains(@style, 'background: linear-gradient')][1]")
                     )
                     if date_div is not None:
                         m = re.search(r"(\d{2}\.\d{2}\.\d{4})", desc_text(date_div))

@@ -12,8 +12,9 @@ from scrape_kit.parse import parse
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 from bet_framework.core.Match import Match, Odds, Score
 from bet_framework.markets.enums import MarketKey
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
+
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 logger = get_logger(__name__)
 
@@ -82,9 +83,7 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
                 last_error = None
                 for attempt in range(3):
                     try:
-                        html = (
-                            session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
-                        )
+                        html = session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
                         break
                     except Exception as e:
                         last_error = e
@@ -136,9 +135,9 @@ class WinDrawWinFinder_per_match(BaseMatchFinder):
                     continue
                 if isinstance(data, dict) and "SportsEvent" in str(data.get("@type", [])) and "startDate" in data:
                     try:
-                        date_time = datetime.strptime(
-                            data["startDate"], "%Y-%m-%dT%H:%M:%S%z"
-                        ).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+                        date_time = datetime.strptime(data["startDate"], "%Y-%m-%dT%H:%M:%S%z").replace(
+                            tzinfo=None, hour=0, minute=0, second=0, microsecond=0
+                        )
                         break
                     except (ValueError, KeyError):
                         continue

@@ -1,8 +1,8 @@
 """Tests for FootballSuperTipsFinder (scrape-kit v0.4.0)."""
 
 from bet_crawler.finders.FootballSuperTipsFinder import (
-    FOOTBALL_SUPER_TIPS_NAME,
     CORRECT_SCORE_URLS,
+    FOOTBALL_SUPER_TIPS_NAME,
     FootballSuperTipsFinder,
 )
 

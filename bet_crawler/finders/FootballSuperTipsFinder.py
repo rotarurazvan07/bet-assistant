@@ -12,8 +12,8 @@ logger = get_logger(__name__)
 
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 FOOTBALL_SUPER_TIPS_BASE = "https://www.footballsuper.tips/"
 FOOTBALL_SUPER_TIPS_NAME = "footballsuper"

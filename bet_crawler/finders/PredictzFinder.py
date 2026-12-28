@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 PREDICTZ_URL = "https://www.predictz.com/"
 PREDICTZ_NAME = "predictz"

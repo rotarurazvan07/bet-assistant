@@ -11,8 +11,8 @@ logger = get_logger(__name__)
 
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 LEGITPREDICT_URL = "https://legitpredict.com/correct-score?dt="
 LEGITPREDICT_NAME = "legitpredict"

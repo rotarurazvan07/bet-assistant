@@ -12,8 +12,8 @@ logger = get_logger(__name__)
 
 from bet_framework.core.Match import Match, Odds, Score
 
-from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 FOOTBALLBETTINGTIPS_URL = "https://www.footballbettingtips.org/"
 FOOTBALLBETTINGTIPS_NAME = "footballbettingtips"
@@ -46,9 +46,7 @@ class FootballBettingTipsFinder(BaseMatchFinder):
         ) as session:
             for url in urls:
                 try:
-                    html = (
-                        session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
-                    )
+                    html = session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
                 except Exception as e:
                     log_event(
                         logger,

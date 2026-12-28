@@ -4,9 +4,8 @@ import re
 import time
 from datetime import datetime
 
-from scrape_kit import browser
+from scrape_kit import ScrapeMode, browser, scrape
 from scrape_kit.parse import parse
-from scrape_kit import ScrapeMode, scrape
 
 from bet_crawler.crawler_logging import get_logger, log_event
 
@@ -15,8 +14,8 @@ logger = get_logger(__name__)
 from bet_framework.core.Match import Match, Odds, Score
 from bet_framework.markets.enums import MarketKey
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import desc_text, first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 XGSCORE_URL = "https://xgscore.io/predictions/correct-score"
 XGSCORE_NAME = "xgscore"
@@ -136,9 +135,7 @@ class xGScoreFinder(BaseMatchFinder):
                 m = re.search(r"[A-Z][a-z]+ \d+, \d+", date_str)
                 if not m:
                     raise ValueError("date pattern not found")
-                match_datetime = datetime.strptime(m.group(), "%B %d, %Y").replace(
-                    hour=0, minute=0
-                )
+                match_datetime = datetime.strptime(m.group(), "%B %d, %Y").replace(hour=0, minute=0)
             except (AttributeError, ValueError, TypeError) as exc:
                 date_el = first_or_none(sel.css("div.xgs-game-header_datetime"))
                 date_text = desc_text(date_el)

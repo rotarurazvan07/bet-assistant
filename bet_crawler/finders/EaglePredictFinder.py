@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 EAGLEPREDICT_URL = "https://eaglepredict.com/predictions/correct-score/"
 EAGLEPREDICT_NAME = "eaglepredict"
@@ -170,8 +170,18 @@ class EaglePredictFinder(BaseMatchFinder):
     def _get_month_mapping(self) -> dict[str, int]:
         """Return mapping of month abbreviations to numbers."""
         return {
-            "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
-            "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+            "Jan": 1,
+            "Feb": 2,
+            "Mar": 3,
+            "Apr": 4,
+            "May": 5,
+            "Jun": 6,
+            "Jul": 7,
+            "Aug": 8,
+            "Sep": 9,
+            "Oct": 10,
+            "Nov": 11,
+            "Dec": 12,
         }
 
     def _extract_date(self, text: str, months: dict[str, int]) -> tuple[int, int, int] | None:

@@ -13,8 +13,8 @@ logger = get_logger(__name__)
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 SOCCERVITAL_URL = "https://www.soccervital.com/"
 SOCCERVITAL_NAME = "soccervital"
@@ -141,8 +141,18 @@ class SoccervitalFinder(BaseMatchFinder):
                     day_str, mon_str = date_str.split()
                     day = int(day_str)
                     mon_map = {
-                        "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
-                        "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+                        "Jan": 1,
+                        "Feb": 2,
+                        "Mar": 3,
+                        "Apr": 4,
+                        "May": 5,
+                        "Jun": 6,
+                        "Jul": 7,
+                        "Aug": 8,
+                        "Sep": 9,
+                        "Oct": 10,
+                        "Nov": 11,
+                        "Dec": 12,
                     }
                     month = mon_map.get(mon_str[:3].title())
                     if not month:

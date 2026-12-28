@@ -20,8 +20,8 @@ from bet_framework.core.Match import Match, Odds
 from bet_framework.markets.enums import MarketKey, MarketType
 
 from ._parallel import balanced_chunks
-from .BaseMatchFinder import BaseMatchFinder
 from ._parse_utils import first_or_none
+from .BaseMatchFinder import BaseMatchFinder
 
 logger = get_logger(__name__)
 
@@ -769,8 +769,7 @@ class BetExplorerFinder(BaseMatchFinder):
             odds_by_market = {}
             with ThreadPoolExecutor(max_workers=len(_ODDS_MARKETS), thread_name_prefix="betexp-odds") as executor:
                 futures = {
-                    market: executor.submit(self._fetch_market_fragment, event_id, url, market)
-                    for market in _ODDS_MARKETS
+                    market: executor.submit(self._fetch_market_fragment, event_id, url, market) for market in _ODDS_MARKETS
                 }
                 for market, future in futures.items():
                     try:

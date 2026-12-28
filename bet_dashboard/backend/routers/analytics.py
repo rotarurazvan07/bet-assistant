@@ -16,8 +16,8 @@ from fastapi import APIRouter, Request
 from utils.json_utils import sanitize_floats
 from utils.profile_utils import get_profile_params
 
-from bet_framework.markets.keys import stripped_key
 from bet_framework.markets.enums import MarketKey
+from bet_framework.markets.keys import stripped_key
 
 WILSON_Z_90 = 1.645  # two-sided 90% Wilson interval
 INSIGHT_MIN_SAMPLE_SIZE = 10

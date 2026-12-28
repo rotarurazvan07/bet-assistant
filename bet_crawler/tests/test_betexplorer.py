@@ -61,7 +61,7 @@ class _FakeResponse:
 class FakeFetchRaw:
     """fetch_raw stand-in: records (url, headers, timeout) and serves bytes."""
 
-    def __init__(self, responder):
+    def __init__(self, responder) -> None:
         self.responder = responder
         self.calls = []
 
