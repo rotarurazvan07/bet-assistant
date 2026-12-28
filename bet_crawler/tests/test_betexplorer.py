@@ -6,7 +6,6 @@ import json
 from urllib.parse import urlparse
 
 import pytest
-from bs4 import BeautifulSoup
 
 from bet_crawler.finders.BetExplorerFinder import BETEXPLORER_NAME, BetExplorerFinder
 from bet_framework.markets.enums import MarketKey, MarketType
@@ -59,6 +58,30 @@ class _FakeResponse:
         return self.body
 
 
+class FakeFetchRaw:
+    """fetch_raw stand-in: records (url, headers, timeout) and serves bytes."""
+
+    def __init__(self, responder) -> None:
+        self.responder = responder
+        self.calls = []
+
+    def __call__(self, url, *, headers=None, timeout=30.0, **kwargs):
+        self.calls.append((url, dict(headers or {}), timeout))
+        return self.responder(url, headers or {}, timeout)
+
+    @property
+    def urls(self):
+        return [c[0] for c in self.calls]
+
+    @property
+    def timeouts(self):
+        return [c[2] for c in self.calls]
+
+    @property
+    def referers(self):
+        return [c[1].get("Referer") for c in self.calls]
+
+
 def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> None:
     event_id = "Uk44Jhpn"
     payload = {
@@ -75,23 +98,8 @@ def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> N
         }
     }
 
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(payload).encode("utf-8")
-
-    requests = []
-
-    def fake_urlopen(request, timeout):
-        requests.append((request, timeout))
-        return FakeResponse()
-
-    monkeypatch.setattr(be, "urlopen", fake_urlopen)
+    fetcher = FakeFetchRaw(lambda url, headers, timeout: _FakeResponse(json.dumps(payload).encode("utf-8")))
+    monkeypatch.setattr(be, "fetch_raw", fetcher)
     url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
     picks = [
         (MarketKey.HOME, MarketType.RESULT),
@@ -115,9 +123,8 @@ def test_fetch_live_match_data_returns_score_and_selected_odds(monkeypatch) -> N
         (MarketKey.OVER_25, MarketType.OVER_UNDER_25): 1.85,
         (MarketKey.UNDER_25, MarketType.OVER_UNDER_25): 1.95,
     }
-    request, timeout = requests[0]
-    assert request.full_url == ("https://www.betexplorer.com/gres/ajax/live-results.php?GETeventId=Uk44Jhpn")
-    assert timeout == 1.5
+    assert fetcher.urls[0] == ("https://www.betexplorer.com/gres/ajax/live-results.php?GETeventId=Uk44Jhpn")
+    assert fetcher.timeouts[0] == 1.5
 
 
 def test_fetch_live_match_data_returns_none_for_unsupported_urls() -> None:
@@ -128,17 +135,11 @@ def test_fetch_live_match_data_returns_final_score_without_minute(monkeypatch) -
     event_id = "Uk44Jhpn"
     payload = {"events": {event_id: {"finished": 1, "live_bet": "n", "score": "2:1", "minute": ""}}}
 
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(payload).encode("utf-8")
-
-    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    monkeypatch.setattr(
+        be,
+        "fetch_raw",
+        lambda url, *, headers=None, timeout=30.0, **kw: _FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
     url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
 
     result = be.fetch_live_match_data(url, [], timeout=1)
@@ -159,13 +160,13 @@ def test_fetch_live_match_data_falls_back_to_confirmed_ended_match_page(monkeypa
     """
     requests = []
 
-    def fake_urlopen(request, timeout):
-        requests.append(request.full_url)
-        if "live-results.php" in request.full_url:
+    def fake_fetch_raw(url, *, headers=None, timeout=30.0, **kw):
+        requests.append(url)
+        if "live-results.php" in url:
             return _FakeResponse(b'{"events":[]}')
         return _FakeResponse(ended_page.encode())
 
-    monkeypatch.setattr(be, "urlopen", fake_urlopen)
+    monkeypatch.setattr(be, "fetch_raw", fake_fetch_raw)
     url = f"https://www.betexplorer.com/football/spain/laliga/malaga-barcelona/{event_id}/"
 
     result = be.fetch_live_match_data(url, [], timeout=1)
@@ -192,17 +193,11 @@ def test_fetch_live_match_data_does_not_treat_unfinished_score_as_final(monkeypa
     event_id = "Uk44Jhpn"
     payload = {"events": {event_id: {"finished": 0, "live_bet": "n", "score": "0:0", "minute": ""}}}
 
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(payload).encode("utf-8")
-
-    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    monkeypatch.setattr(
+        be,
+        "fetch_raw",
+        lambda url, *, headers=None, timeout=30.0, **kw: _FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
     url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
 
     assert be.fetch_live_match_data(url, [], timeout=1) is None
@@ -212,17 +207,11 @@ def test_fetch_live_match_data_never_returns_a_finished_minute_for_live_events(m
     event_id = "Uk44Jhpn"
     payload = {"events": {event_id: {"finished": 0, "live_bet": "y", "score": "0:0"}}}
 
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(payload).encode("utf-8")
-
-    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    monkeypatch.setattr(
+        be,
+        "fetch_raw",
+        lambda url, *, headers=None, timeout=30.0, **kw: _FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
     url = f"https://www.betexplorer.com/football/france/ligue-1/auxerre-toulouse/{event_id}/"
 
     result = be.fetch_live_match_data(url, [], timeout=1)
@@ -236,17 +225,11 @@ def test_fetch_live_match_data_maps_zero_minute_to_half_time(monkeypatch, raw_mi
     event_id = "Uk44Jhpn"
     payload = {"events": {event_id: {"finished": 0, "live_bet": "y", "score": "0:1", "minute": raw_minute}}}
 
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps(payload).encode("utf-8")
-
-    monkeypatch.setattr(be, "urlopen", lambda request, timeout: FakeResponse())
+    monkeypatch.setattr(
+        be,
+        "fetch_raw",
+        lambda url, *, headers=None, timeout=30.0, **kw: _FakeResponse(json.dumps(payload).encode("utf-8")),
+    )
     url = f"https://www.betexplorer.com/football/italy/serie-a/como-bologna/{event_id}/"
 
     result = be.fetch_live_match_data(url, [], timeout=1)
@@ -334,14 +317,14 @@ class TestProcessUrlBatch:
             market_html.update(fragments)
         requests = []
 
-        def fake_urlopen(request, timeout):
-            market = urlparse(request.full_url).path.split("/")[4]
-            requests.append((request, timeout))
+        def fake_fetch_raw(url, *, headers=None, timeout=30.0, **kw):
+            market = urlparse(url).path.split("/")[4]
+            requests.append((url, dict(headers or {}), timeout))
             if market in failures:
                 raise TimeoutError(f"{market} endpoint timed out")
             return _FakeResponse(json.dumps({"odds": market_html[market]}).encode("utf-8"))
 
-        monkeypatch.setattr(be, "urlopen", fake_urlopen)
+        monkeypatch.setattr(be, "fetch_raw", fake_fetch_raw)
         return requests
 
     def test_full_odds_flow_adds_match(self, monkeypatch) -> None:
@@ -355,12 +338,12 @@ class TestProcessUrlBatch:
         finder._process_url_batch([self.match_url])
         assert len(collector) == 1
         assert len(requests) == 4
-        assert {request.full_url for request, _ in requests} == {
+        assert {url for url, _, _ in requests} == {
             f"https://www.betexplorer.com/match-odds/event1/0/{market}/bestOdds/?lang=en"
             for market in ("1x2", "bts", "dc", "ou")
         }
-        assert all(timeout == be._ODDS_REQUEST_TIMEOUT_SECONDS for _, timeout in requests)
-        assert all(request.get_header("Referer") == self.match_url for request, _ in requests)
+        assert all(timeout == be._ODDS_REQUEST_TIMEOUT_SECONDS for _, _, timeout in requests)
+        assert all(headers.get("Referer") == self.match_url for _, headers, _ in requests)
         m = collector.first
         assert m.home_team == "Arsenal"
         assert m.away_team == "Chelsea"
@@ -429,14 +412,15 @@ class TestProcessUrlBatch:
         assert requests == []
 
     def test_incomplete_over_under_market_is_not_mapped(self, monkeypatch) -> None:
-        ou = BeautifulSoup(load_fixture("betexplorer", "match_ou.html"), "html.parser")
-        ou.select_one('[data-all-handicap="4.50"]').decompose()
+        html = load_fixture("betexplorer", "match_ou.html")
+        # Drop the trailing 4.50 handicap block so the OU market is incomplete.
+        html = html[: html.index('<div data-all-handicap="4.50">')] + "</body></html>"
         patch_fetch(
             monkeypatch,
             be,
             {self.match_url: load_fixture("betexplorer", "match_base.html")},
         )
-        self._patch_market_endpoints(monkeypatch, fragments={"ou": str(ou)})
+        self._patch_market_endpoints(monkeypatch, fragments={"ou": html})
         finder, collector = _finder(contributes_odds=True)
         finder._process_url_batch([self.match_url])
         assert len(collector) == 1
@@ -445,13 +429,13 @@ class TestProcessUrlBatch:
 
     def test_average_ou_handicaps_multi_row(self, monkeypatch) -> None:
         finder, _ = _finder()
-        ou = BeautifulSoup(load_fixture("betexplorer", "match_ou.html"), "html.parser")
+        ou = be.parse(load_fixture("betexplorer", "match_ou.html"))
         values = finder._average_ou_handicaps(ou)
         assert values == (1.1, 8.0, 1.35, 3.1, 1.7, 2.1, 3.2, 1.34, 6.5, 1.09)
 
     def test_average_ou_single_row_unchanged(self) -> None:
         """Single bookmaker row per half-line returns values unchanged."""
-        ou_single = BeautifulSoup(
+        ou_single = be.parse(
             """<html><body><div data-all-handicap="0.50">
 <div class="oddsComparisonAll__average_text" data-odd="1.10">o</div>
 <div class="oddsComparisonAll__average_text" data-odd="8.00">u</div>
@@ -467,8 +451,7 @@ class TestProcessUrlBatch:
 </div><div data-all-handicap="4.50">
 <div class="oddsComparisonAll__average_text" data-odd="6.50">o</div>
 <div class="oddsComparisonAll__average_text" data-odd="1.09">u</div>
-            </div></body></html>""",
-            "html.parser",
+            </div></body></html>"""
         )
         finder, _ = _finder()
         assert finder._average_ou_handicaps(ou_single) == (

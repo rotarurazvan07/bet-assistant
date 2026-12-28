@@ -1,18 +1,18 @@
-"""Match finder for scorepredictor.net predictions."""
+"""Match finder for scorepredictor.net predictions (scrape-kit v0.4.0)."""
 
 from datetime import datetime, timedelta
 
-from bs4 import BeautifulSoup
+from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
 
-from scrape_kit import ScrapeMode, fetch, scrape
-
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 SCOREPREDICTOR_URL = "https://scorepredictor.net/"
@@ -48,7 +48,7 @@ TOP_LEAGUES = {
 
 
 class ScorePredictorFinder(BaseMatchFinder):
-    """Scrapes scorepredictor.net daily prediction listings."""
+    """Scrapes scorepredictor.net daily prediction listings using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -60,13 +60,26 @@ class ScorePredictorFinder(BaseMatchFinder):
             return list(TOP_LEAGUES.keys())
         else:
             html = fetch(SCOREPREDICTOR_URL + "index.php?section=football")
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=SCOREPREDICTOR_URL)
 
-            league_urls = [
-                SCOREPREDICTOR_URL + a.get("href")
-                for a in soup.find(class_="block_categories").find_all("a")
-                if a.get("href") != "#"
-            ]
+            block = first_or_none(sel.css(".block_categories"))
+            if block is None:
+                log_event(
+                    logger,
+                    event="source.discovery.failed",
+                    reason_code="category_block_missing",
+                    level=30,
+                    message="ScorePredictor block_categories container not found",
+                    source_key="scorepredictor",
+                    url=SCOREPREDICTOR_URL,
+                )
+                return []
+
+            league_urls = []
+            for a in block.css("a[href]"):
+                href = a.attrib.get("href", "")
+                if href != "#":
+                    league_urls.append(SCOREPREDICTOR_URL + href)
 
             logger.info(f"{len(league_urls)} leagues to scrape")
             return league_urls
@@ -78,21 +91,38 @@ class ScorePredictorFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing the match table."""
+        sel = parse(html, url=url)
+        if not sel.css(".table_dark"):
+            return "missing-match-table"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one scorepredictor page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            if "No matches within next 5 days" in html:
+            if "No matches within next 5 days" in sel.get():
                 logger.info(f"No matches in {url}")
                 return
 
-            for entry in soup.find(class_="table_dark").find_all("tr")[1:]:
+            table = first_or_none(sel.css(".table_dark"))
+            if table is None:
+                return
+
+            for entry in table.css("tr")[1:]:
                 try:
+                    tds = entry.css("td")
+                    if len(tds) < 5:
+                        continue
+
                     # Parse date
-                    date_str = entry.find_all("td")[0].get_text().strip()
+                    date_str = tds[0].text.strip()
                     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
                     day, month = map(int, date_str.split("."))
                     candidate = datetime(today.year, month, day).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -102,14 +132,13 @@ class ScorePredictorFinder(BaseMatchFinder):
                         candidate = candidate.replace(year=today.year + 1)
 
                     # Parse team names
-                    home_team = entry.find_all("td")[1].get_text().strip()
-                    away_team = entry.find_all("td")[4].get_text().strip()
+                    home_team = tds[1].text.strip()
+                    away_team = tds[4].text.strip()
 
-                    # Parse scores with error handling
-                    home_score_text = entry.find_all("td")[2].get_text().strip()
-                    away_score_text = entry.find_all("td")[3].get_text().strip()
+                    # Parse scores
+                    home_score_text = tds[2].text.strip()
+                    away_score_text = tds[3].text.strip()
 
-                    # Check if scores are valid integers
                     if not home_score_text.isdigit() or not away_score_text.isdigit():
                         log_event(
                             logger,
@@ -123,21 +152,10 @@ class ScorePredictorFinder(BaseMatchFinder):
                             ),
                             source_key="scorepredictor",
                             url=url,
-                            match_id=f"{home_team}|{away_team}",
-                            candidate={
-                                "home_score": home_score_text,
-                                "away_score": away_score_text,
-                            },
                         )
                         continue
 
-                    scores = [
-                        Score(
-                            SCOREPREDICTOR_NAME,
-                            int(home_score_text),
-                            int(away_score_text),
-                        )
-                    ]
+                    scores = [Score(SCOREPREDICTOR_NAME, int(home_score_text), int(away_score_text))]
 
                     league = TOP_LEAGUES.get(url) if self.top_leagues_only and url in TOP_LEAGUES else None
                     self.add_match(
@@ -152,7 +170,6 @@ class ScorePredictorFinder(BaseMatchFinder):
                     )
 
                 except ValueError as e:
-                    # Handle individual match parsing errors
                     exception_event(
                         logger,
                         event="match.parse.failed",
@@ -163,7 +180,6 @@ class ScorePredictorFinder(BaseMatchFinder):
                     )
                     continue
                 except Exception as e:
-                    # Handle any other unexpected errors for individual matches
                     exception_event(
                         logger,
                         event="match.parse.failed",

@@ -1,18 +1,18 @@
-"""Match finder for footballsuper.tips correct score predictions."""
+"""Match finder for footballsuper.tips correct score predictions (scrape-kit v0.4.0)."""
 
 import re
 from datetime import datetime
 
-from bs4 import BeautifulSoup
+from scrape_kit import ScrapeMode, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
 
-from scrape_kit import ScrapeMode, scrape
-
 from bet_framework.core.Match import *
 
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 FOOTBALL_SUPER_TIPS_BASE = "https://www.footballsuper.tips/"
@@ -27,7 +27,7 @@ CORRECT_SCORE_URLS = [
 
 
 class FootballSuperTipsFinder(BaseMatchFinder):
-    """Scrapes footballsuper.tips correct score prediction pages for today, tomorrow, and weekend."""
+    """Scrapes footballsuper.tips correct score prediction pages using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -48,61 +48,63 @@ class FootballSuperTipsFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing league group containers."""
+        sel = parse(html, url=url)
+        if not sel.css("div.group.w-100"):
+            return "missing-league-groups"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one correct score page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
             # Find all league groups: <div class="group w-100">
-            league_groups = soup.find_all("div", class_=re.compile(r"group\s+w-100"))
+            league_groups = sel.css("div.group.w-100")
 
             if not league_groups:
                 logger.info(f"No league groups found in {url}")
                 return
 
             for group in league_groups:
-                # Extract league name from <div class="panel-heading col-space"> > <strong class="cb-bold">
-                panel_heading = group.find("div", class_="panel-heading")
-                if panel_heading:
-                    league_strong = panel_heading.find("strong", class_="cb-bold")
-                    if league_strong:
-                        league_strong.get_text(strip=True)
-
                 # Find all matches in this league: <div class="poolList"> > <a class="gamelink">
-                pool_lists = group.find_all("div", class_="poolList")
+                pool_lists = group.css("div.poolList")
 
                 for pool in pool_lists:
                     try:
-                        gamelink = pool.find("a", class_="gamelink")
-                        if not gamelink:
+                        gamelink = first_or_none(pool.css("a.gamelink"))
+                        if gamelink is None:
                             continue
 
-                        item = gamelink.find("div", class_="pool_list_item")
-                        if not item:
+                        item = first_or_none(gamelink.css("div.pool_list_item"))
+                        if item is None:
                             continue
 
                         # Extract teams from .homedisp and .awaydisp
-                        home_div = item.find("div", class_="homedisp")
-                        away_div = item.find("div", class_="awaydisp")
+                        home_div = first_or_none(item.css("div.homedisp"))
+                        away_div = first_or_none(item.css("div.awaydisp"))
 
-                        if not home_div or not away_div:
+                        if home_div is None or away_div is None:
                             continue
 
-                        home_team = home_div.get_text(strip=True)
-                        away_team = away_div.get_text(strip=True)
+                        home_team = home_div.text.strip()
+                        away_team = away_div.text.strip()
 
                         if not home_team or not away_team:
                             continue
 
                         # Extract date from .datedisp (format: "DD/MM/YY HH:MM")
-                        date_div = item.find("div", class_="datedisp")
-                        if not date_div:
+                        date_div = first_or_none(item.css("div.datedisp"))
+                        if date_div is None:
                             logger.debug(f"No date found for {home_team} vs {away_team}")
                             continue
 
-                        date_str = date_div.get_text(strip=True)  # e.g., "23/12/26 17:30"
+                        date_str = date_div.text.strip()  # e.g., "23/12/26 17:30"
                         if not date_str:
                             continue
 
@@ -121,12 +123,12 @@ class FootballSuperTipsFinder(BaseMatchFinder):
                             continue
 
                         # Extract score from .prediresults (format: "X-Y" or "X:Y")
-                        score_span = item.find("span", class_="prediresults")
-                        if not score_span:
+                        score_span = first_or_none(item.css("span.prediresults"))
+                        if score_span is None:
                             logger.debug(f"No score found for {home_team} vs {away_team}")
                             continue
 
-                        score_str = score_span.get_text(strip=True)  # e.g., "1-0", "2-1"
+                        score_str = score_span.text.strip()  # e.g., "1-0", "2-1"
                         if not score_str:
                             continue
 

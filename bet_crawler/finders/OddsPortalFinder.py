@@ -7,13 +7,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 
-from bs4 import BeautifulSoup
 from scrape_kit import browser, fetch
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 from bet_framework.core.Match import Match, Odds
 
 from ._parallel import balanced_chunks
+from ._parse_utils import desc_text, first_or_none
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 logger = get_logger(__name__)
@@ -287,10 +288,10 @@ class OddsPortalFinder(BaseMatchFinder):
         for url in TOP_LEAGUES if self.top_leagues_only else ALL_LINKS:
             try:
                 html = fetch(url)
-                soup = BeautifulSoup(html, "html.parser")
+                sel = parse(html)
 
                 links = []
-                for event in self._iter_ld_events(soup):
+                for event in self._iter_ld_events(sel):
                     event_type = event.get("@type", [])
                     event_types = event_type if isinstance(event_type, list) else [event_type]
                     if "SportsEvent" not in event_types:
@@ -409,8 +410,8 @@ class OddsPortalFinder(BaseMatchFinder):
                         )
 
                     self._wait_for_selector(session, 'script[type="application/ld+json"]', state="attached")
-                    soup = BeautifulSoup(session.page.content(), "html.parser")
-                    identity = self._parse_identity(soup)
+                    sel = parse(session.page.content())
+                    identity = self._parse_identity(sel)
                     if identity is None:
                         # skip only when teams+date cannot be read
                         logger.warning(
@@ -422,8 +423,8 @@ class OddsPortalFinder(BaseMatchFinder):
                     home_team, away_team, match_date = identity
 
                     odds_1, odds_X, odds_2 = self._scrape_tab_1x2(session, thread_name)
-                    odds_btts_yes, odds_btts_no = self._scrape_tab_btts(session, thread_name)
-                    odds_dc_1x, odds_dc_12, odds_dc_x2 = self._scrape_tab_dc(session, thread_name)
+                    btts_yes_odds, btts_no_odds = self._scrape_tab_btts(session, thread_name)
+                    dc_1x_odds, dc_12_odds, dc_x2_odds = self._scrape_tab_dc(session, thread_name)
                     ou = self._scrape_tab_ou(session, thread_name)
 
                     odds = Odds(
@@ -440,11 +441,11 @@ class OddsPortalFinder(BaseMatchFinder):
                         under_35=ou[7],
                         over_45=ou[8],
                         under_45=ou[9],
-                        btts_yes=odds_btts_yes,
-                        btts_no=odds_btts_no,
-                        dc_1x=odds_dc_1x,
-                        dc_12=odds_dc_12,
-                        dc_x2=odds_dc_x2,
+                        btts_yes=btts_yes_odds,
+                        btts_no=btts_no_odds,
+                        dc_1x=dc_1x_odds,
+                        dc_12=dc_12_odds,
+                        dc_x2=dc_x2_odds,
                     )
 
                     logger.info("[%s] %s", thread_name, odds)
@@ -473,10 +474,10 @@ class OddsPortalFinder(BaseMatchFinder):
 
         logger.info("[%s] Batch complete", thread_name)
 
-    def _iter_ld_events(self, soup):
+    def _iter_ld_events(self, sel):
         """Yield dicts from application/ld+json scripts (list, @graph, or object)."""
-        for script in soup.find_all("script", type="application/ld+json"):
-            raw = script.string or script.get_text() or ""
+        for script in sel.css('script[type="application/ld+json"]'):
+            raw = desc_text(script)
             if not raw.strip():
                 continue
             try:
@@ -552,9 +553,9 @@ class OddsPortalFinder(BaseMatchFinder):
             return None
         return url.rstrip("/") + "/"
 
-    def _parse_identity(self, soup):
+    def _parse_identity(self, sel):
         """Read home/away/date from SportsEvent JSON-LD. None if identity missing."""
-        for event in self._iter_ld_events(soup):
+        for event in self._iter_ld_events(sel):
             event_type = event.get("@type", [])
             event_types = event_type if isinstance(event_type, list) else [event_type]
             if "SportsEvent" not in event_types:
@@ -619,39 +620,39 @@ class OddsPortalFinder(BaseMatchFinder):
         self._wait_for_selector(session, selector)
         return session.click(selector, text, hard_cap_ms=_BROWSER_TIMEOUT_MS)
 
-    def _first_row_odds(self, soup):
+    def _first_row_odds(self, sel):
         """Extract first bookmaker row odds for fingerprinting (tab switch detection).
         This is separate from averaging - used only to detect stale 1X2 tables.
         """
-        table = soup.select_one("table.w-full.table-fixed")
+        table = first_or_none(sel.css("table.w-full.table-fixed"))
         if table is None:
             return []
-        row = table.select_one("tbody tr")
+        row = first_or_none(table.css("tbody tr"))
         if row is None:
             return []
         out = []
-        for td in row.find_all("td", recursive=False)[1:]:
-            text = td.get_text(strip=True)
+        for td in row.css("td")[1:]:
+            text = desc_text(td)
             if text.endswith("%"):
                 continue
             out.append(None if (not text or text == "-") else text)
         return out
 
-    def _table_fingerprint(self, soup):
+    def _table_fingerprint(self, sel):
         """Headers + first-row decimals so a tab swap is detectable."""
-        table = soup.select_one("table.w-full.table-fixed")
+        table = first_or_none(sel.css("table.w-full.table-fixed"))
         if table is None:
             return ((), ())
-        heads = tuple(th.get_text(strip=True) for th in table.select("thead th"))
-        row = table.select_one("tbody tr")
-        cells = tuple(self._first_row_odds(soup)) if row is not None else ()
+        heads = tuple(desc_text(th) for th in table.css("thead th"))
+        row = first_or_none(table.css("tbody tr"))
+        cells = tuple(self._first_row_odds(sel)) if row is not None else ()
         return (heads, cells)
 
-    def _tab_ready(self, soup, expected_headers, before):
+    def _tab_ready(self, sel, expected_headers, before):
         """True when thead matches the market and first-row odds are not leftover 1X2."""
         if not expected_headers:
             return True
-        heads, cells = self._table_fingerprint(soup)
+        heads, cells = self._table_fingerprint(sel)
         if not heads or not cells or not all(h in heads for h in expected_headers):
             return False
         now = [c for c in cells if c and _DECIMAL.match(str(c))]
@@ -684,7 +685,7 @@ class OddsPortalFinder(BaseMatchFinder):
         button_selector = f'li.tab-item button:has-text("{tab_label}")'
         li_selector = f'li.tab-item:has-text("{tab_label}")'
         self._wait_for_selector(session, li_selector)
-        before = self._table_fingerprint(BeautifulSoup(session.page.content(), "html.parser"))
+        before = self._table_fingerprint(parse(session.page.content()))
         try:
             self._wait_for_selector(session, button_selector)
             clicked = session.click("li.tab-item button", tab_label, hard_cap_ms=_BROWSER_TIMEOUT_MS)
@@ -695,11 +696,11 @@ class OddsPortalFinder(BaseMatchFinder):
         if expected_headers:
             self._wait_for_function(session, self._tab_ready_js(expected_headers, before))
         try:
-            soup = BeautifulSoup(session.page.content(), "html.parser")
+            sel = parse(session.page.content())
         except Exception as err:
             raise TimeoutError(f"{tab_label} page closed: {err}") from err
-        if self._tab_ready(soup, expected_headers, before):
-            return soup
+        if self._tab_ready(sel, expected_headers, before):
+            return sel
         raise TimeoutError(f"{tab_label} table did not settle")
 
     def _tab_ready_js(self, expected_headers, before) -> str:
@@ -727,29 +728,29 @@ class OddsPortalFinder(BaseMatchFinder):
             "}"
         )
 
-    def _average_bookmaker_odds(self, soup, expected_cols: int):
+    def _average_bookmaker_odds(self, sel, expected_cols: int):
         """Average decimal odds across all bookmaker rows per market column.
 
         Returns a list of length `expected_cols` with averaged values (2dp) or None.
         Skips non-numeric cells (empty, "-", "%", payout). Single row returns unchanged.
         Uses Decimal for precise rounding (half up).
         """
-        table = soup.select_one("table.w-full.table-fixed")
+        table = first_or_none(sel.css("table.w-full.table-fixed"))
         if table is None:
             return [None] * expected_cols
-        rows = table.select("tbody tr")
+        rows = table.css("tbody tr")
         if not rows:
             return [None] * expected_cols
 
         # Collect numeric values per column (skip bookmaker name column at index 0)
         col_values: list[list[float]] = [[] for _ in range(expected_cols)]
         for row in rows:
-            tds = row.find_all("td", recursive=False)
+            tds = row.css("td")
             if len(tds) < expected_cols + 1:
                 logger.warning("Skipping short bookmaker row: %d cells, need %d", len(tds), expected_cols + 1)
                 continue
             for i in range(expected_cols):
-                text = tds[i + 1].get_text(strip=True)
+                text = desc_text(tds[i + 1])
                 if not text or text == "-" or text.endswith("%"):
                     continue
                 if _DECIMAL.match(text):
@@ -767,13 +768,13 @@ class OddsPortalFinder(BaseMatchFinder):
                 result.append(round(avg, 2))
         return result
 
-    def _average_ou_handicaps(self, soup):
+    def _average_ou_handicaps(self, sel):
         """Average Over/Under odds across all bookmaker rows per handicap line.
 
         Returns tuple of 10 values (over_05, under_05, ..., over_45, under_45).
         """
         out = [None] * 10
-        table = soup.select_one("table.w-full.table-fixed")
+        table = first_or_none(sel.css("table.w-full.table-fixed"))
         if table is None:
             return tuple(out)
 
@@ -786,15 +787,11 @@ class OddsPortalFinder(BaseMatchFinder):
         }
         # Collect all bookmaker rows for each handicap
         handicap_rows: dict[str, list[tuple[float | None, float | None]]] = {k: [] for k in buckets}
-        for row in table.select("tbody tr"):
-            name = row.get_text(" ", strip=True)
+        for row in table.css("tbody tr"):
+            name = desc_text(row)
             for prefix in buckets:
                 if prefix in name:
-                    decimals = [
-                        td.get_text(strip=True)
-                        for td in row.find_all("td", recursive=False)
-                        if _DECIMAL.match(td.get_text(strip=True))
-                    ]
+                    decimals = [desc_text(td) for td in row.css("td") if _DECIMAL.match(desc_text(td))]
                     if len(decimals) >= 2:
                         handicap_rows[prefix].append((float(decimals[0]), float(decimals[1])))
 
@@ -826,34 +823,34 @@ class OddsPortalFinder(BaseMatchFinder):
 
     def _scrape_tab_btts(self, session, thread_name: str):
         """Scrape the BTTS tab; returns (yes, no) odds averaged across bookmakers."""
-        odds_btts_yes = odds_btts_no = None
+        btts_yes_odds = btts_no_odds = None
         try:
             logger.info("[%s] Extracting BTTS odds", thread_name)
             cells = self._average_bookmaker_odds(self._click_tab(session, "Both Teams to Score", ("Yes", "No")), 2)
             if len(cells) >= 2:
-                odds_btts_yes, odds_btts_no = cells[0], cells[1]
+                btts_yes_odds, btts_no_odds = cells[0], cells[1]
         except Exception as e:
             logger.warning("[%s] Failed to scrape BTTS odds: %s", thread_name, e)
-        return odds_btts_yes, odds_btts_no
+        return btts_yes_odds, btts_no_odds
 
     def _scrape_tab_dc(self, session, thread_name: str):
         """Scrape the Double Chance tab; returns (1x, 12, x2) odds averaged across bookmakers."""
-        odds_dc_1x = odds_dc_12 = odds_dc_x2 = None
+        dc_1x_odds = dc_12_odds = dc_x2_odds = None
         try:
             logger.info("[%s] Extracting DC odds", thread_name)
             cells = self._average_bookmaker_odds(self._click_tab(session, "Double Chance", ("1X", "12", "X2")), 3)
             if len(cells) >= 3:
-                odds_dc_1x, odds_dc_12, odds_dc_x2 = cells[0], cells[1], cells[2]
+                dc_1x_odds, dc_12_odds, dc_x2_odds = cells[0], cells[1], cells[2]
         except Exception as e:
             logger.warning("[%s] Failed to scrape DC odds: %s", thread_name, e)
-        return odds_dc_1x, odds_dc_12, odds_dc_x2
+        return dc_1x_odds, dc_12_odds, dc_x2_odds
 
     def _scrape_tab_ou(self, session, thread_name: str):
         """Scrape the Over/Under tab; returns the 10 O/U odds averaged across bookmakers per handicap."""
         try:
             logger.info("[%s] Extracting O/U odds", thread_name)
-            soup = self._click_tab(session, "Over/Under", ("Over", "Under"))
-            out = list(self._average_ou_handicaps(soup))
+            sel = self._click_tab(session, "Over/Under", ("Over", "Under"))
+            out = list(self._average_ou_handicaps(sel))
         except Exception as e:
             logger.warning("[%s] Failed to scrape O/U odds: %s", thread_name, e)
             out = [None] * 10

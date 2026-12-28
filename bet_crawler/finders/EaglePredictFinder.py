@@ -1,18 +1,19 @@
-"""Match finder for eaglepredict.com predictions."""
+"""Match finder for eaglepredict.com predictions (scrape-kit v0.4.0)."""
+
+import re
+from datetime import datetime
 
 from scrape_kit import fetch
+from scrape_kit.errors import FetcherError
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import get_logger, log_event
 
 logger = get_logger(__name__)
 
-import re
-from datetime import datetime
-
-from bs4 import BeautifulSoup, NavigableString
-
 from bet_framework.core.Match import *
 
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 EAGLEPREDICT_URL = "https://eaglepredict.com/predictions/correct-score/"
@@ -20,7 +21,7 @@ EAGLEPREDICT_NAME = "eaglepredict"
 
 
 class EaglePredictFinder(BaseMatchFinder):
-    """Scrapes eaglepredict.com daily prediction pages."""
+    """Scrapes eaglepredict.com daily prediction pages using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for eaglepredict (see BaseMatchFinder)."""
@@ -37,26 +38,27 @@ class EaglePredictFinder(BaseMatchFinder):
 
     def _parse_page(self, _, html) -> None:
         """Parse the EaglePredict page and extract match data."""
-        soup = BeautifulSoup(html, "html.parser")
+        sel = parse(html, url=EAGLEPREDICT_URL)
         MONTHS = self._get_month_mapping()
         seen = set()
         current_date = None
 
-        for node in soup.descendants:
-            if not isinstance(node, NavigableString):
-                continue
-
-            text = node.strip()
+        # Walk leaf text nodes in document order (mirrors BeautifulSoup's
+        # NavigableString iteration): date headings and correct-score labels
+        # are always direct text leaves.
+        for el in sel.css("*"):
+            text = el.text.strip()
             if not text:
                 continue
 
-            # Check for date
+            # Check for date heading: "Wed - 23 Dec 2026"
             date_info = self._extract_date(text, MONTHS)
             if date_info:
                 current_date = date_info
                 continue
 
-            # Check for score
+            # Only consider text containing the Correct Score label; other
+            # leaf text is ignored (no log noise).
             if "Correct Score:" not in text:
                 continue
 
@@ -73,12 +75,29 @@ class EaglePredictFinder(BaseMatchFinder):
                 )
                 continue
 
-            self._emit_scored_match(node, score_match, current_date, seen)
+            self._emit_scored_match(el, score_match, current_date, seen)
 
-    def _emit_scored_match(self, node, score_match, current_date, seen) -> None:
-        """Resolve one scored node to a match and emit it (skips on any gap)."""
-        container = self._find_match_container(node)
-        if not container:
+    def _emit_scored_match(self, score_el, score_match, current_date, seen) -> None:
+        """Resolve one scored element to a match and emit it (skips on any gap)."""
+        # Walk up the tree to find a container with 2+ team images.
+        container = None
+        current = score_el
+        for _ in range(10):
+            try:
+                parent = first_or_none(current.xpath(".."))
+            except FetcherError:
+                break
+            if parent is None:
+                break
+            try:
+                imgs = parent.css("img")
+            except FetcherError:
+                break
+            if len(imgs) >= 2:
+                container = parent
+                break
+            current = parent
+        if container is None:
             log_event(
                 logger,
                 event="match.skipped",
@@ -86,7 +105,7 @@ class EaglePredictFinder(BaseMatchFinder):
                 reason_code="match_container_missing",
                 level=30,
                 message="Skipping EaglePredict candidate: match container missing",
-                candidate=str(node).strip(),
+                candidate=str(score_el).strip(),
             )
             return
 
@@ -99,7 +118,7 @@ class EaglePredictFinder(BaseMatchFinder):
                 reason_code="teams_missing",
                 level=30,
                 message="Skipping EaglePredict candidate: fewer than two teams found",
-                candidate=str(node).strip(),
+                candidate=str(score_el).strip(),
             )
             return
 
@@ -185,22 +204,11 @@ class EaglePredictFinder(BaseMatchFinder):
             return (int(y), month, int(d))
         return None
 
-    def _find_match_container(self, node) -> any:
-        """Find the container element that holds the match information (with team images)."""
-        container = node.parent
-        for _ in range(10):
-            if not container:
-                break
-            if len(container.find_all("img")) >= 2:
-                break
-            container = container.parent
-        return container
-
     def _extract_teams(self, container) -> list[str]:
         """Extract team names from image alt attributes in the container."""
         teams = []
-        for img in container.find_all("img"):
-            alt = img.get("alt", "").replace(" Logo", "").strip()
+        for img in container.css("img"):
+            alt = img.attrib.get("alt", "").replace(" Logo", "").strip()
             if alt and alt not in teams:
                 teams.append(alt)
             if len(teams) == 2:
@@ -209,7 +217,8 @@ class EaglePredictFinder(BaseMatchFinder):
 
     def _extract_time(self, container) -> str | None:
         """Extract time string (HH:MM) from container. Returns None if not found."""
-        for t in container.stripped_strings:
+        for el in container.css("*"):
+            t = el.text.strip()
             if re.fullmatch(r"\d{2}:\d{2}", t):
                 return t
         return None

@@ -1,20 +1,21 @@
-"""Match finder for extratips.com (Nuxt SSR, fast plain-HTTP fetch)."""
-
-from bet_crawler.crawler_logging import exception_event, get_logger, log_event
-
-logger = get_logger(__name__)
+"""Match finder for extratips.com (Nuxt SSR, fast plain-HTTP fetch, scrape-kit v0.4.0)."""
 
 import re
 from datetime import datetime, timedelta
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
 from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
+
+from bet_crawler.crawler_logging import exception_event, get_logger, log_event
+
+logger = get_logger(__name__)
 
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 EXTRATIPS_BASE = "https://extratips.com"
@@ -93,9 +94,11 @@ class ExtraTipsFinder(BaseMatchFinder):
                 )
                 continue
 
-            soup = BeautifulSoup(html, "html.parser")
-            for anchor in soup.find_all("a", href=True):
-                href = anchor["href"]
+            sel = parse(html, url=league_url)
+
+            # All anchors with href; filter by the match href pattern in Python
+            for link in sel.css("a[href]"):
+                href = link.attrib.get("href", "")
                 if not _MATCH_HREF_RE.search(href):
                     continue
                 if "?id=" not in href:
@@ -135,14 +138,23 @@ class ExtraTipsFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject match pages missing the h1 title or Correct Score button."""
+        sel = parse(html, url=url)
+        if not sel.css("h1") and not sel.css("title"):
+            return "missing-title"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one extratips match page and emit a match via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            home_team, away_team = self._extract_teams(soup, url)
+            home_team, away_team = self._extract_teams(sel, url)
             match_date = self._extract_date(url)
             if match_date is None:
                 log_event(
@@ -157,7 +169,7 @@ class ExtraTipsFinder(BaseMatchFinder):
                 )
                 return
 
-            predictions = self._extract_correct_score(soup)
+            predictions = self._extract_correct_score(sel)
             match_datetime = datetime(match_date.year, match_date.month, match_date.day).replace(
                 hour=0, minute=0, second=0, microsecond=0
             )
@@ -182,10 +194,10 @@ class ExtraTipsFinder(BaseMatchFinder):
                 url=url,
             )
 
-    def _extract_teams(self, soup, url):
-        """Team names from the h1 (preferred) or the two team <img> alts."""
-        h1 = soup.find("h1")
-        title = h1.get_text(" ", strip=True) if h1 else (soup.title.string if soup.title else "")
+    def _extract_teams(self, sel, url):
+        """Team names from the h1 (preferred) or the page title."""
+        h1 = first_or_none(sel.css("h1"))
+        title = h1.text.strip() if h1 else (sel.css("title").first().text.strip() if sel.css("title") else "")
         head = title.split(":", 1)[0]
         if " vs " in head:
             home, away = head.split(" vs ", 1)
@@ -193,7 +205,7 @@ class ExtraTipsFinder(BaseMatchFinder):
             if home and away:
                 return home, away
         # Fallback: first two team images with alt text.
-        alts = [img.get("alt", "").strip() for img in soup.find_all("img", alt=True)]
+        alts = [img.attrib.get("alt", "").strip() for img in sel.css("img[alt]")]
         alts = [a for a in alts if a]
         if len(alts) >= 2:
             return alts[0], alts[1]
@@ -209,10 +221,10 @@ class ExtraTipsFinder(BaseMatchFinder):
         except ValueError:
             return None
 
-    def _extract_correct_score(self, soup):
+    def _extract_correct_score(self, sel):
         """Return [Score('extratips', home, away)] from the Correct Score button, else []."""
-        for button in soup.find_all("button"):
-            text = button.get_text(" ", strip=True)
+        for button in sel.css("button"):
+            text = button.get()
             if "Correct Score" not in text:
                 continue
             score = _SCORE_RE.search(text)

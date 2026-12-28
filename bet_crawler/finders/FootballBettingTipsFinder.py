@@ -1,16 +1,18 @@
-"""Match finder for footballbettingtips daily tips."""
+"""Match finder for footballbettingtips daily tips (scrape-kit v0.4.0)."""
+
+import re
+from datetime import datetime, timedelta
+
+from scrape_kit import browser
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import get_logger, log_event
 
 logger = get_logger(__name__)
-import re
-from datetime import datetime, timedelta
 
-from bs4 import BeautifulSoup
-from scrape_kit import browser
+from bet_framework.core.Match import Match, Odds, Score
 
-from bet_framework.core.Match import *
-
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import _BROWSER_TIMEOUT_MS, BaseMatchFinder
 
 FOOTBALLBETTINGTIPS_URL = "https://www.footballbettingtips.org/"
@@ -18,7 +20,7 @@ FOOTBALLBETTINGTIPS_NAME = "footballbettingtips"
 
 
 class FootballBettingTipsFinder(BaseMatchFinder):
-    """Scrapes footballbettingtips prediction listings."""
+    """Scrapes footballbettingtips prediction listings using scrape_kit v0.4.0."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -44,10 +46,7 @@ class FootballBettingTipsFinder(BaseMatchFinder):
         ) as session:
             for url in urls:
                 try:
-                    html = (
-                        session.session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS).html_content
-                        or ""
-                    )
+                    html = session.fetch(url, wait_until="domcontentloaded", timeout=_BROWSER_TIMEOUT_MS) or ""
                 except Exception as e:
                     log_event(
                         logger,
@@ -67,20 +66,32 @@ class FootballBettingTipsFinder(BaseMatchFinder):
     def _parse_page(self, url, html) -> None:
         """Parse one footballbettingtips page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
-            match_datetime = datetime.strptime(soup.find_all("h2")[-1].get_text(), "%A, %d %B %Y").replace(
+            sel = parse(html, url=url)
+            h2s = sel.css("h2")
+            if not h2s:
+                return
+            match_datetime = datetime.strptime(h2s.last().text.strip(), "%A, %d %B %Y").replace(
                 hour=0, minute=0, second=0, microsecond=0
             )
 
-            for match_html in soup.find("table", class_="results").find_all("tr"):
+            results_table = first_or_none(sel.css("table.results"))
+            if results_table is None:
+                return
+
+            for match_html in results_table.css("tr"):
                 try:
-                    if not match_html.find("a"):
+                    if not match_html.css("a"):
                         continue
 
-                    home_team_name = match_html.find("a").get_text().split(" - ")[0]
-                    away_team_name = match_html.find("a").get_text().split(" - ")[1]
+                    a = first_or_none(match_html.css("a"))
+                    teams_text = a.text.strip()
+                    home_team_name = teams_text.split(" - ")[0]
+                    away_team_name = teams_text.split(" - ")[1]
 
-                    score_text = re.search(r"(\d+:\d+)", match_html.find_all("td")[-2].get_text()).group(1)
+                    tds_list = list(match_html.css("td"))
+                    if len(tds_list) < 2:
+                        continue
+                    score_text = re.search(r"(\d+:\d+)", tds_list[-2].text.strip()).group(1)
                     score = Score(
                         FOOTBALLBETTINGTIPS_NAME,
                         score_text.split(":")[0],
@@ -88,11 +99,14 @@ class FootballBettingTipsFinder(BaseMatchFinder):
                     )
 
                     try:
-                        odds = Odds(
-                            home=match_html.find_all(class_="desktop")[0].get_text().strip(),
-                            draw=match_html.find_all(class_="desktop")[1].get_text().strip(),
-                            away=match_html.find_all(class_="desktop")[2].get_text().strip(),
-                        )
+                        desktop_list = list(match_html.css(".desktop"))
+                        odds = None
+                        if len(desktop_list) >= 3:
+                            odds = Odds(
+                                home=desktop_list[0].text.strip(),
+                                draw=desktop_list[1].text.strip(),
+                                away=desktop_list[2].text.strip(),
+                            )
                     except Exception as exc:
                         log_event(
                             logger,

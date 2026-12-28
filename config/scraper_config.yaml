@@ -1,5 +1,5 @@
 # Web Scraper settings
-# Per-HTTP-status retry budgets (scrape-kit v0.3.0 fetcher; merges over built-in 403/429/503)
+# Per-HTTP-status retry budgets (scrape-kit v0.4.0 fetcher; merges over built-in 401/403/407/429/444/500/502/503/504)
 status_retries:
   408: 3
   429: 10
@@ -19,3 +19,37 @@ block_indicators:
   - "Just a moment"
   - "Checking your browser"
   - "cf-browser-verification"
+
+# Parser configuration (scrape_kit.parse module)
+parser:
+  adaptive: true
+  adaptive_domain: ""
+  markdown:
+    main_content_only: false
+
+# Browser configuration (InteractiveSession / StealthySession defaults)
+browser:
+  block_ads: false
+  dns_over_https: false
+  blocked_domains: []
+  pierce_shadow: false
+  record_requests: false
+  max_recorded_requests: 1000
+  user_data_dir: ""
+  save_state_path: ""
+  load_state_path: ""
+  extra_flags: []
+
+# Spider configuration (Scrapling engine adapter knobs)
+spider:
+  concurrent_requests: 16
+  concurrent_requests_per_domain: 8
+  download_delay: 0.25
+  autothrottle_enabled: true
+  autothrottle_start_delay: 5.0
+  autothrottle_max_delay: 60.0
+  autothrottle_target_concurrency: 1.0
+  robots_txt_obey: true
+  crawl_strategy: "breadth"
+  crawldir: ""
+  development_mode: false

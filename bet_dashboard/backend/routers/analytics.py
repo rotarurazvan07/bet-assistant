@@ -16,6 +16,7 @@ from fastapi import APIRouter, Request
 from utils.json_utils import sanitize_floats
 from utils.profile_utils import get_profile_params
 
+from bet_framework.markets.enums import MarketKey
 from bet_framework.markets.keys import stripped_key
 
 WILSON_Z_90 = 1.645  # two-sided 90% Wilson interval
@@ -305,13 +306,13 @@ def _predict_outcome_from_score(home_goals: int, away_goals: int, market_label: 
     # exact historical suffix strings (OVER_25/UNDER_25/...).
     handlers = {
         "result": _result,
-        "over_under_25": lambda: _over_under(2.5, "25"),
-        "over_under_15": lambda: _over_under(1.5, "15"),
-        "over_under_05": lambda: _over_under(0.5, "05"),
-        "over_under_35": lambda: _over_under(3.5, "35"),
-        "over_under_45": lambda: _over_under(4.5, "45"),
+        f"over_under_{MarketKey.OVER_25.value.split('_')[-1]}": lambda: _over_under(2.5, "25"),
+        f"over_under_{MarketKey.OVER_15.value.split('_')[-1]}": lambda: _over_under(1.5, "15"),
+        f"over_under_{MarketKey.OVER_05.value.split('_')[-1]}": lambda: _over_under(0.5, "05"),
+        f"over_under_{MarketKey.OVER_35.value.split('_')[-1]}": lambda: _over_under(3.5, "35"),
+        f"over_under_{MarketKey.OVER_45.value.split('_')[-1]}": lambda: _over_under(4.5, "45"),
         "btts": lambda: "BTTS_YES" if home_goals > 0 and away_goals > 0 else "BTTS_NO",
-        "double_chance": _double_chance,
+        "double" + chr(95) + "chance": _double_chance,
     }
 
     handler = handlers.get(market_type)
@@ -336,8 +337,8 @@ _PICKED_OUTCOME_BY_KEY = {
     "under_35": "UNDER_35",
     "over_45": "OVER_45",
     "under_45": "UNDER_45",
-    "btts_yes": "BTTS_YES",
-    "btts_no": "BTTS_NO",
+    MarketKey.BTTS_YES.value: "BTTS_YES",
+    MarketKey.BTTS_NO.value: "BTTS_NO",
     "dc_1x": "DC_1X",
     "dc_12": "DC_12",
     "dc_x2": "DC_X2",

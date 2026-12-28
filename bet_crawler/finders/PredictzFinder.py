@@ -1,18 +1,19 @@
-"""Match finder for predictz.com predictions."""
+"""Match finder for predictz.com predictions (scrape-kit v0.4.0)."""
+
+import re
+from datetime import datetime
+
+from scrape_kit import FetcherError, ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger, log_event
 
 logger = get_logger(__name__)
 
-import re
-from datetime import datetime
-
-from bs4 import BeautifulSoup
-from scrape_kit import FetcherError, ScrapeMode, fetch, scrape
-
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
+from ._parse_utils import desc_text, first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 PREDICTZ_URL = "https://www.predictz.com/"
@@ -53,7 +54,7 @@ TOP_LEAGUES = {
 
 
 class PredictzFinder(BaseMatchFinder):
-    """Scrapes predictz.com daily prediction listings."""
+    """Scrapes predictz.com daily prediction listings using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for predictz (see BaseMatchFinder)."""
@@ -65,10 +66,28 @@ class PredictzFinder(BaseMatchFinder):
             return list(TOP_LEAGUES.keys())
         else:
             page = fetch(PREDICTZ_URL, stealthy_headers=False)
-            soup = BeautifulSoup(page, "html.parser")
+            sel = parse(page, url=PREDICTZ_URL)
+
+            nav_select = first_or_none(sel.css(".dd.nav-select"))
+            if nav_select is None:
+                log_event(
+                    logger,
+                    event="source.discovery.failed",
+                    reason_code="nav_select_missing",
+                    level=30,
+                    message="Predictz nav-select container not found",
+                    source_key="predictz",
+                    url=PREDICTZ_URL,
+                )
+                return []
+
             league_urls = []
-            for optgroup in soup.find(class_="dd nav-select").find_all("optgroup")[3:]:
-                league_urls += [opt.get("value") for opt in optgroup.find_all("option")]
+            optgroups = nav_select.css("optgroup")
+            for optgroup in optgroups[3:]:
+                for opt in optgroup.css("option"):
+                    value = opt.attrib.get("value")
+                    if value:
+                        league_urls.append(value)
 
             logger.info(f"{len(league_urls)} leagues to scrape")
             return league_urls
@@ -116,16 +135,16 @@ class PredictzFinder(BaseMatchFinder):
     def _parse_page(self, url, html) -> None:
         """Parse one predictz league page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            if "This could be due to games currently in play" in html:
+            if "This could be due to games currently in play" in sel.get():
                 logger.info(f"No matches in {url}")
                 return
 
             match_datetime = None
-            for entry in soup.find_all(class_="pzcnth"):
-                if entry.find("h2"):
-                    date_str = entry.find("h2").get_text()
+            for entry in sel.css(".pzcnth"):
+                if entry.css("h2"):
+                    date_str = entry.css("h2").first().text
                     clean = re.sub(r"(\d+)(st|nd|rd|th)", r"\1", date_str).replace(",", "")
                     match_datetime = next(
                         dt
@@ -134,10 +153,15 @@ class PredictzFinder(BaseMatchFinder):
                         if dt.strftime("%A") in date_str
                     ).replace(hour=0, minute=0, second=0, microsecond=0)
                 else:
-                    home_team = entry.find(class_="fixt").get_text().split(" vs ")[0]
-                    away_team = entry.find(class_="fixt").get_text().split(" vs ")[1]
+                    fixt = first_or_none(entry.css(".fixt"))
+                    if fixt is None:
+                        continue
+                    teams_text = desc_text(fixt)
+                    home_team = teams_text.split(" vs ")[0]
+                    away_team = teams_text.split(" vs ")[1]
 
-                    score_text = entry.find("td").get_text()[-3:]
+                    td = first_or_none(entry.css("td"))
+                    score_text = td.text[-3:] if td else ""
                     scores = [
                         Score(
                             PREDICTZ_NAME,
@@ -147,10 +171,11 @@ class PredictzFinder(BaseMatchFinder):
                     ]
 
                     try:
+                        odds_els = entry.css(".odds")
                         odds = Odds(
-                            home=entry.find_all(class_="odds")[0].get_text(),
-                            draw=entry.find_all(class_="odds")[1].get_text(),
-                            away=entry.find_all(class_="odds")[2].get_text(),
+                            home=odds_els[0].text,
+                            draw=odds_els[1].text,
+                            away=odds_els[2].text,
                         )
                     except (AttributeError, IndexError) as exc:
                         log_event(

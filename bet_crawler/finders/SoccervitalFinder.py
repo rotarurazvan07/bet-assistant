@@ -1,19 +1,19 @@
-"""Match finder for soccervital.com predictions."""
+"""Match finder for soccervital.com predictions (scrape-kit v0.4.0)."""
 
 import re
 from datetime import datetime, timedelta
 
-from bs4 import BeautifulSoup
+from scrape_kit import ScrapeMode, fetch, scrape
+from scrape_kit.parse import parse
 
 from bet_crawler.crawler_logging import exception_event, get_logger
 
 logger = get_logger(__name__)
 
-from scrape_kit import ScrapeMode, fetch, scrape
-
 from bet_framework.core.leagues import *
 from bet_framework.core.Match import *
 
+from ._parse_utils import first_or_none
 from .BaseMatchFinder import BaseMatchFinder
 
 SOCCERVITAL_URL = "https://www.soccervital.com/"
@@ -45,7 +45,7 @@ TOP_LEAGUES = {
 
 
 class SoccervitalFinder(BaseMatchFinder):
-    """Scrapes soccervital.com league prediction pages."""
+    """Scrapes soccervital.com league prediction pages using scrape_kit.parse."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract (see BaseMatchFinder)."""
@@ -57,20 +57,15 @@ class SoccervitalFinder(BaseMatchFinder):
             return list(TOP_LEAGUES.keys())
         else:
             html = fetch(SOCCERVITAL_URL, stealthy_headers=False)
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=SOCCERVITAL_URL)
 
             league_urls = []
-            # Sidebar has three sections: Top Leagues, Good Leagues, Others in col3
-            # Links are absolute URLs (https://www.soccervital.com/table-...)
-            for container_id in ["col3", "navcontainer"]:
-                container = soup.find(id=container_id)
-                if container:
-                    for a in container.find_all("a", href=True):
-                        href = a["href"]
-                        if "table-" in href and href.endswith("-soccer-results-and-prediction.html"):
-                            # Already absolute URL
-                            if href not in league_urls:
-                                league_urls.append(href)
+            # Find links matching table-*.soccer-results-and-prediction.html
+            for a in sel.css("a[href]"):
+                href = a.attrib.get("href", "")
+                if "table-" in href and href.endswith("-soccer-results-and-prediction.html"):
+                    if href not in league_urls:
+                        league_urls.append(href)
 
             logger.info(f"{len(league_urls)} leagues to scrape")
             return league_urls
@@ -82,88 +77,87 @@ class SoccervitalFinder(BaseMatchFinder):
             self._parse_page_with_log_context,
             mode=ScrapeMode.FAST,
             max_concurrency=self.max_concurrency,
+            retry_hook=self._quality_gate,
+            max_retries=1,
         )
+
+    def _quality_gate(self, url: str, html: str) -> str | None:
+        """Reject pages missing the upcoming predictions table."""
+        sel = parse(html, url=url)
+        if not sel.css("table.main"):
+            return "missing-predictions-table"
+        return None
 
     def _parse_page(self, url, html) -> None:
         """Parse one soccervital league page and emit matches via callback."""
         try:
-            soup = BeautifulSoup(html, "html.parser")
+            sel = parse(html, url=url)
 
-            # Find "Upcoming Predictions" h2 and the table.main immediately after it
-            upcoming_h2 = soup.find("h2", string="Upcoming Predictions")
-            if not upcoming_h2:
+            upcoming_h2 = None
+            for h2 in sel.css("h2"):
+                if h2.text.strip() == "Upcoming Predictions":
+                    upcoming_h2 = h2
+                    break
+            if upcoming_h2 is None:
                 logger.info(f"No 'Upcoming Predictions' section in {url}")
                 return
 
-            table = upcoming_h2.find_next("table", class_="main")
-            if not table:
+            table = first_or_none(sel.css("table.main"))
+            if table is None:
                 logger.info(f"No predictions table after 'Upcoming Predictions' in {url}")
                 return
 
-            tbody = table.find("tbody")
-            if not tbody:
+            tbody = first_or_none(table.css("tbody"))
+            if tbody is None:
                 return
 
-            # League mapping (for top_leagues_only)
             league = TOP_LEAGUES.get(url) if self.top_leagues_only and url in TOP_LEAGUES else None
 
-            # Each match is a <tr class="twom"> possibly followed by <tr class="blueyellow"> (confidence)
-            # Some rows are empty/ads - we only process rows that have a .hometeam div
-            rows = tbody.find_all("tr", class_="twom")
-
+            rows = tbody.css("tr.twom")
             for row in rows:
                 try:
-                    # Must have home team cell
-                    home_cell = row.find("td", class_="home")
-                    if not home_cell:
+                    home_cell = first_or_none(row.css("td.home"))
+                    if home_cell is None:
+                        continue
+                    hometeam_div = first_or_none(home_cell.css("div.hometeam"))
+                    away_cell = first_or_none(row.css("td.away"))
+                    awayteam_div = first_or_none(away_cell.css("div.awayteam")) if away_cell else None
+
+                    if hometeam_div is None or awayteam_div is None:
                         continue
 
-                    hometeam_div = home_cell.find("div", class_="hometeam")
-                    away_cell = row.find("td", class_="away")
-                    awayteam_div = away_cell.find("div", class_="awayteam") if away_cell else None
+                    home_team = hometeam_div.text.strip()
+                    away_team = awayteam_div.text.strip()
 
-                    if not hometeam_div or not awayteam_div:
+                    date_td = first_or_none(row.css("td"))
+                    timegame_a = first_or_none(date_td.css("a.timegame")) if date_td else None
+                    if timegame_a is None:
                         continue
 
-                    home_team = hometeam_div.get_text(strip=True)
-                    away_team = awayteam_div.get_text(strip=True)
-
-                    # Date: from <a class="timegame"> in first td
-                    date_td = row.find("td")
-                    timegame_a = date_td.find("a", class_="timegame") if date_td else None
-                    if not timegame_a:
-                        continue
-
-                    date_str = timegame_a.get_text(strip=True)  # e.g., "24 Dec"
+                    date_str = timegame_a.text.strip()
                     if not date_str:
                         continue
 
-                    # Parse "DD Mon" format, infer year like ScorePredictorFinder
-                    try:
-                        day_str, mon_str = date_str.split()
-                        day = int(day_str)
-                        # Month abbreviation to number
-                        mon_map = {
-                            "Jan": 1,
-                            "Feb": 2,
-                            "Mar": 3,
-                            "Apr": 4,
-                            "May": 5,
-                            "Jun": 6,
-                            "Jul": 7,
-                            "Aug": 8,
-                            "Sep": 9,
-                            "Oct": 10,
-                            "Nov": 11,
-                            "Dec": 12,
-                        }
-                        month = mon_map.get(mon_str[:3].title())
-                        if not month:
-                            continue
-                    except (ValueError, IndexError):
+                    day_str, mon_str = date_str.split()
+                    day = int(day_str)
+                    mon_map = {
+                        "Jan": 1,
+                        "Feb": 2,
+                        "Mar": 3,
+                        "Apr": 4,
+                        "May": 5,
+                        "Jun": 6,
+                        "Jul": 7,
+                        "Aug": 8,
+                        "Sep": 9,
+                        "Oct": 10,
+                        "Nov": 11,
+                        "Dec": 12,
+                    }
+                    month = mon_map.get(mon_str[:3].title())
+                    if not month:
                         continue
 
-                    # Year inference (same logic as ScorePredictorFinder)
                     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
                     candidate = datetime(today.year, month, day)
                     if candidate - today > timedelta(days=300):
@@ -171,21 +165,19 @@ class SoccervitalFinder(BaseMatchFinder):
                     elif today - candidate > timedelta(days=300):
                         candidate = candidate.replace(year=today.year + 1)
 
-                    # Score tip: last center32 cell that matches \d+:\d+
                     score = None
-                    center_cells = row.find_all("td", class_="center32")
+                    center_cells = row.css("td.center32")
                     for cell in reversed(center_cells):
-                        txt = cell.get_text(strip=True)
-                        if re.match(r"^\d+:\d+$", txt):
-                            home_s, away_s = map(int, txt.split(":"))
-                            score = Score(SOCCERVITAL_NAME, float(home_s), float(away_s))
+                        txt = cell.text.strip()
+                        if re.match(r"^\d+[-:]\d+$", txt):
+                            home_s, away_s = map(float, re.split(r"[-:]", txt))
+                            score = Score(SOCCERVITAL_NAME, home_s, away_s)
                             break
 
                     if not score:
                         logger.debug(f"No valid score found for {home_team} vs {away_team} on {url}")
                         continue
 
-                    # Build match - no odds (contributes_odds=False)
                     match = Match(
                         home_team=home_team,
                         away_team=away_team,

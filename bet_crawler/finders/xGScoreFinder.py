@@ -1,44 +1,40 @@
-"""Match finder for xgscore.pw (browser-rendered predictions)."""
+"""Match finder for xgscore.pw (browser-rendered predictions, scrape-kit v0.4.0)."""
 
 import re
-
-from scrape_kit import browser
-
-from bet_crawler.crawler_logging import get_logger, log_event
-
-logger = get_logger(__name__)
-
 import time
-from dataclasses import fields
 from datetime import datetime
 
-from bs4 import BeautifulSoup
-from scrape_kit import ScrapeMode, scrape
+from scrape_kit import ScrapeMode, browser, scrape
+from scrape_kit.parse import parse
 
-from bet_framework.core.Match import *
+from bet_crawler.crawler_logging import get_logger, log_event
+from bet_framework.core.Match import Match, Odds, Score
+from bet_framework.markets.enums import MarketKey
 
+from ._parse_utils import desc_text, first_or_none
 from .BaseMatchFinder import BaseMatchFinder
+
+logger = get_logger(__name__)
 
 XGSCORE_URL = "https://xgscore.io/predictions/correct-score"
 XGSCORE_NAME = "xgscore"
 
 
 class xGScoreFinder(BaseMatchFinder):
-    """Scrapes xgscore predictions via script-driven browser sessions."""
+    """Scrapes xgscore predictions via browser sessions using scrape_kit v0.4.0."""
 
     def __init__(self, add_match_callback, **runtime_settings) -> None:
         """Wire the finder contract for xgscore (see BaseMatchFinder)."""
         super().__init__(add_match_callback, **runtime_settings)
 
     def get_matches_urls(self):
-        """Load predictions page, execute JS to expand, then parse."""
-        html = None
+        """Load predictions page, execute JS to expand, then return match URLs."""
+        matches_urls = []
         with browser(solve_cloudflare=True, interactive=True) as session:
             logger.info("Loading predictions page...")
             session.fetch(XGSCORE_URL)
 
             logger.info("Clicking on Week view.")
-
             try:
                 clicked = session.execute_script("""
                     (function() {
@@ -54,10 +50,8 @@ class xGScoreFinder(BaseMatchFinder):
                 """)
                 if clicked:
                     logger.info("Successfully switched to Week view")
-                    # Wait for the content to reload/update
                     time.sleep(5)
                 else:
-                    # wait/fallback to default view; don't empty-fail
                     logger.info("Could not find 'Week' button; using default view")
                     time.sleep(2)
             except Exception as e:
@@ -76,12 +70,15 @@ class xGScoreFinder(BaseMatchFinder):
 
             html = session.page.content() or ""
 
-        matches_urls = []
-        soup = BeautifulSoup(html, "html.parser")
-        matches_anchors = soup.find_all("div", class_="xgs-category-forecast-fixture")
-        for anchor in matches_anchors:
-            href_tag = anchor.find("a", class_="xgs-category-forecast-fixture_teams")
-            if href_tag is None or not href_tag.get("href"):
+        if not html:
+            logger.info("Found 0 matches.")
+            return matches_urls
+
+        sel = parse(html, url=XGSCORE_URL)
+        fixtures = sel.css("div.xgs-category-forecast-fixture")
+        for fixture in fixtures:
+            href_tag = first_or_none(fixture.css("a.xgs-category-forecast-fixture_teams"))
+            if href_tag is None or not href_tag.attrib.get("href"):
                 log_event(
                     logger,
                     event="source.discovery.candidate_skipped",
@@ -92,12 +89,16 @@ class xGScoreFinder(BaseMatchFinder):
                     source_key="xgscore",
                 )
                 continue
-            matches_urls.append("https://xgscore.io" + href_tag.get("href"))
+            matches_urls.append("https://xgscore.io" + href_tag.attrib["href"])
+
         logger.info(f"Found {len(matches_urls)} matches.")
         return matches_urls
 
     def get_matches(self, urls=None) -> None:
-        """Execute browser scripts to load xgscore data and emit matches."""
+        """Fetch match pages via stealth mode and emit matches via callback."""
+        if not urls:
+            return
+
         scrape(
             urls,
             self._parse_page_with_log_context,
@@ -107,44 +108,69 @@ class xGScoreFinder(BaseMatchFinder):
 
     def _parse_page(self, url, html) -> None:
         """Parse one xgscore payload and emit matches via callback."""
-        soup = BeautifulSoup(html, "html.parser")
+        sel = parse(html, url=url)
         try:
-            home_team = soup.find_all("strong", class_="xgs-game-header_team-name")[0].get_text().strip()
-            away_team = soup.find_all("strong", class_="xgs-game-header_team-name")[1].get_text().strip()
+            team_els = sel.css("strong.xgs-game-header_team-name")
+            if len(team_els) < 2:
+                log_event(
+                    logger,
+                    event="match.skipped",
+                    outcome="error",
+                    reason_code="team_names_missing",
+                    level=40,
+                    message=f"Skipping xGScore page without team names: {url}",
+                    source_key="xgscore",
+                    url=url,
+                )
+                return
+            home_team = team_els[0].text.strip()
+            away_team = team_els[1].text.strip()
 
             try:
-                date_str = soup.find("div", class_="xgs-game-header_datetime").get_text().strip()
-                match_datetime = datetime.strptime(re.search(r"[A-Z][a-z]+ \d+, \d+", date_str).group(), "%B %d, %Y").replace(
-                    hour=0, minute=0
-                )
+                date_el = first_or_none(sel.css("div.xgs-game-header_datetime"))
+                if date_el is None:
+                    raise ValueError("datetime element missing")
+                date_str = date_el.text.strip()
+                m = re.search(r"[A-Z][a-z]+ \d+, \d+", date_str)
+                if not m:
+                    raise ValueError("date pattern not found")
+                match_datetime = datetime.strptime(m.group(), "%B %d, %Y").replace(hour=0, minute=0)
             except (AttributeError, ValueError, TypeError) as exc:
-                date_element = soup.find("div", class_="xgs-game-header_datetime")
-                date_text = date_element.get_text(" ", strip=True) if date_element else ""
+                date_el = first_or_none(sel.css("div.xgs-game-header_datetime"))
+                date_text = desc_text(date_el)
                 if "finished" in date_text.casefold():
-                    logger.info("Match finished")  # Expected non-actionable state.
-                else:
-                    logger.warning(
-                        "Skipping xGScore match with unparseable/missing date %r at %s: %s",
-                        date_text,
-                        url,
-                        exc,
-                        extra={
-                            "event": "match.skipped",
-                            "outcome": "warning",
-                            "reason_code": "match_date_unparseable",
-                            "source_key": "xgscore",
-                            "url": url,
-                            "error_type": type(exc).__name__,
-                        },
-                    )
+                    logger.info("Match finished")
+                    return
+                log_event(
+                    logger,
+                    event="match.skipped",
+                    outcome="warning",
+                    reason_code="match_date_unparseable",
+                    source_key="xgscore",
+                    url=url,
+                    error_type=type(exc).__name__,
+                    error_message=str(exc),
+                )
                 return
 
-            home, away = re.search(r"Correct Score:\s*(\d+)-(\d+)", html).groups()
+            score_match = re.search(r"Correct Score:\s*(\d+)-(\d+)", sel.get())
+            if not score_match:
+                log_event(
+                    logger,
+                    event="match.skipped",
+                    outcome="warning",
+                    reason_code="score_not_found",
+                    level=30,
+                    message=f"Skipping xGScore match without correct score: {url}",
+                    source_key="xgscore",
+                    url=url,
+                )
+                return
 
+            home, away = score_match.group(1), score_match.group(2)
             predictions = [Score(XGSCORE_NAME, home, away)]
 
-            # Extract odds from the HTML div elements
-            odds = self._extract_odds_from_html(soup)
+            odds = self._extract_odds_from_html(sel)
 
             self.add_match(Match(home_team, away_team, match_datetime, predictions, odds))
 
@@ -163,24 +189,20 @@ class xGScoreFinder(BaseMatchFinder):
                 },
             )
 
-    def _extract_odds_from_html(self, soup):
+    def _extract_odds_from_html(self, sel):
         """Extract bookmaker odds from HTML and return a safe Odds object."""
-        # 1. Initialize data with default values from the dataclass fields
-        # This prevents missing fields from causing issues later.
+        from dataclasses import fields
+
         init_data = {f.name: f.default for f in fields(Odds)}
 
         try:
-            odds_elements = soup.find_all("xgs-odds")
+            odds_elements = sel.css("xgs-odds")
 
             if len(odds_elements) >= 2:
-                # 2. Get the raw dictionary from the helper
                 parsed_data = self._parse_odds_from_element(odds_elements[1])
-
                 if parsed_data:
-                    # 3. Update our safe defaults with the parsed values
                     init_data.update(parsed_data)
 
-            # 4. Create the object in one shot
             return Odds(**init_data)
 
         except Exception as e:
@@ -196,15 +218,17 @@ class xGScoreFinder(BaseMatchFinder):
                     "error_message": str(e),
                 },
             )
-            # Return a "safe" default object if everything crashes
             return None
 
     def _parse_odds_from_element(self, element):
         """Regex helper that returns a dictionary mapped to field names."""
-        element_str = str(element)
+        element_str = element.get()
 
-        # Map regex labels to dataclass field names
-        labels = {"1x": "dc_1x", "12": "dc_12", "x2": "dc_x2"}
+        labels = {
+            "1x": MarketKey.DC_1X.value,
+            "12": MarketKey.DC_12.value,
+            "x2": MarketKey.DC_X2.value,
+        }
         found_data = {}
 
         for label, field_name in labels.items():
